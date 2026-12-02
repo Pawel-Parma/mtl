@@ -1,3 +1,4 @@
+// TODO: make builtin a token like in zig
 const std = @import("std");
 
 pub const Kind = enum {

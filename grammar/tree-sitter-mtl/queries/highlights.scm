@@ -1,6 +1,6 @@
 (identifier) @variable
 
-; TODO: delete and make user defined types be highlighed via lsp
+; delete and make user defined types be highlighed via lsp
 (const_declaration
   (identifier) @type.definition
   "="
@@ -105,4 +105,4 @@
 
 (bool_literal) @boolean
 
-(comment) @comment
+(comment) @comment @spell

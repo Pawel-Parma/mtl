@@ -207,4 +207,3 @@ export default grammar({
         float_exponent_inverse: _ => token(/[0-9]+(_[0-9]+)*[eE]-[0-9]+(_[0-9]+)*/),
     }
 });
-

@@ -1,18 +1,22 @@
 const std = @import("std");
-
 const File = @import("file.zig");
 
+pub const Tokens = std.ArrayList(Token);
+
 const Token = @This();
-start: u32,
-end: u32,
+start: usize,
+end: usize,
 kind: Kind,
 
 pub const Kind = enum {
     InvalidByte,
-    EscapeSequence,
-    Eof,
     Newline,
+    Whitespace,
+    Eof,
+
     Comment,
+    DocComment,
+    TopLevelDocComment,
 
     Pub,
     Var,
@@ -22,11 +26,8 @@ pub const Kind = enum {
     Equals,
     ColonEquals,
 
-    IntDecimalLiteral,
-    IntBinaryLiteral,
-    IntOctalLiteral,
-    IntHexadecimalLiteral,
-    IntScientificLiteral,
+    IntegerLiteral,
+    IntegerScientificLiteral,
     FloatLiteral,
     FloatScientificLiteral,
     BoolLiteral,
@@ -69,7 +70,7 @@ pub const Kind = enum {
     Return,
 
     Comma,
-    SemiColon,
+    Semicolon,
     Underscore,
 
     At,
@@ -136,7 +137,7 @@ pub const keywords: std.StaticStringMap(Kind) = .initComptime([_]struct { []cons
 
 pub fn getCorrespondingKind(char: u8) Token.Kind {
     return switch (char) {
-        ';' => .SemiColon,
+        ';' => .Semicolon,
         ',' => .Comma,
         '(' => .ParenLeft,
         ')' => .ParenRight,
@@ -176,6 +177,6 @@ pub inline fn len(self: *const Token) usize {
     return self.end - self.start;
 }
 
-pub inline fn string(self: *const Token, file: *File) []const u8 {
-    return file.buffer[self.start..self.end];
+pub inline fn string(self: *const Token, buffer: []const u8) []const u8 {
+    return buffer[self.start..self.end];
 }

@@ -1,0 +1,44 @@
+// The plan is to have a GC and two types of pointers
+// Pointer type 1.: References:
+//  Reference type:
+//      &type   or   &const type
+//
+//  Taking a Reference:
+//      &type
+//
+//  They do not support pointer arthmetic
+//  They are managed by the GC
+//  There would be a way to use different allocators for each allocation
+//
+// Pointer type 2.: Pointers:
+//  Pointer type:
+//      ^type or  ^type
+//
+//  Taking a Pointer:
+//      ^type
+//
+//  They do not support pointer arthmetic 
+//  They are manually managed 
+//  There would be a way to use different allocators for each allocation
+//
+// There would be builtins:
+//  - @refToPtr(&T) ^T
+//  - @ptrToRef(^T) &T
+//  - @ptrToInt(^T) usize
+//  - @intToPtr(usize) ^T
+//
+// Reuse:
+//  I am thinking how could code accept both of them at once, probably just pointers could auto cast to ref for function calls
+//  and the autocast would be just inserting @refToPtr which would also track that it cannot free it becouse it has a pointer or 
+//  would flag the memory as user managed, maybe that, so ref and ptr cannot point to the same memory at once so casts are desctructive?
+//  I don't know, seems like something that I need to look into when I will be implementing.
+//  Another option would be a 3rd pointer type that just both auto cast to
+//
+// Other things:
+//  
+// Check out how do other langs do it:
+//  - C# does it, probably Java and Kotlin also do this,
+//  - Nim has smth simmilar
+//  - Jai
+//  - Some other high level langs
+

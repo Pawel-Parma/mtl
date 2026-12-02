@@ -3,6 +3,8 @@ const std = @import("std");
 const File = @import("file.zig");
 const Token = @import("token.zig");
 
+pub const Nodes = std.ArrayList(Node);
+
 const Node = @This();
 token_index: ?u32 = null,
 children: u32,
@@ -10,7 +12,6 @@ kind: Kind,
 
 pub const Kind = enum {
     Expression,
-    TypeExpression,
 
     UnaryMinus,
 
@@ -36,10 +37,7 @@ pub const Kind = enum {
     Call,
     IgnoreResult,
 
-    IntBinaryLiteral,
-    IntOctalLiteral,
-    IntDecimalLiteral,
-    IntHexadecimalLiteral,
+    IntegerLiteral,
     IntScientificLiteral,
     FloatLiteral,
     FloatScientificLiteral,
@@ -72,11 +70,8 @@ pub const Kind = enum {
     pub fn fromTokenKind(kind: Token.Kind) Kind {
         return switch (kind) {
             .Identifier => .Identifier,
-            .IntDecimalLiteral => .IntDecimalLiteral,
-            .IntBinaryLiteral => .IntBinaryLiteral,
-            .IntOctalLiteral => .IntOctalLiteral,
-            .IntHexadecimalLiteral => .IntHexadecimalLiteral,
-            .IntScientificLiteral => .IntScientificLiteral,
+            .IntegerLiteral => .IntegerLiteral,
+            .IntegerScientificLiteral => .IntScientificLiteral,
             .FloatLiteral => .FloatLiteral,
             .FloatScientificLiteral => .FloatScientificLiteral,
             .BoolLiteral => .BoolLiteral,
@@ -102,11 +97,11 @@ pub const Kind = enum {
     }
 };
 
-pub inline fn token(self: *const Node, file: *File) ?Token {
+pub inline fn token(self: *const Node, file: File) ?Token {
     const idx = self.token_index orelse return null;
     return file.tokens.items[idx];
 }
 
-pub inline fn string(self: *const Node, file: *File) []const u8 {
-    return self.token(file).?.string(file);
+pub inline fn string(self: *const Node, file: File) []const u8 {
+    return self.token(file).?.string(file.buffer);
 }

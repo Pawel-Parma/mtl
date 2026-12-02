@@ -54,7 +54,7 @@ pub def main() void {
     // uints:     u8 u16 u32 i64 u128 uN
     // floats:    f16 f32 f64 f80 f128 fN
     // complex: c16 c32 c64 c80 c128 cN
-    /comptime_int,comptime_float,comptime_complex
+    //comptime_int,comptime_float,comptime_complex
     // usize, isize
 
     // array (constant lenght) of i32

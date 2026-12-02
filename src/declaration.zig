@@ -4,6 +4,9 @@ const File = @import("file.zig");
 const Token = @import("token.zig");
 const Node = @import("node.zig");
 
+pub const Scope = *std.StringHashMap(Declaration);
+pub const Scopes = std.ArrayList(Scope);
+
 const Declaration = @This();
 node_index: ?u32,
 kind: Kind,
@@ -151,11 +154,11 @@ pub const Type = enum {
     }
 };
 
-pub inline fn node(self: *const Declaration, file: *File) ?Node {
+pub inline fn node(self: *const Declaration, file: File) ?Node {
     const node_index = self.node_index orelse return null;
     return file.ast.items[node_index];
 }
 
-pub inline fn string(self: *const Declaration, file: *File) []const u8 {
+pub inline fn string(self: *const Declaration, file: File) []const u8 {
     return self.node(file).?.string(file);
 }

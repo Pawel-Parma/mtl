@@ -18,6 +18,10 @@ pub const Options = struct {
 
 pub fn init(allocator: std.mem.Allocator, printer: Printer, raw_args: std.process.Args) !Args {
     const args = try raw_args.toSlice(allocator);
+    return initFromSlice(allocator, printer, args);
+}
+
+pub fn initFromSlice(allocator: std.mem.Allocator, printer: Printer, args: []const [:0]const u8) !Args {
     return .{
         .allocator = allocator,
         .printer = printer,

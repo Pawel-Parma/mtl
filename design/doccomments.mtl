@@ -1,3 +1,5 @@
+// Doc comments work like in zig
+//
 // Doc comments are comments that will be used for automatic decumentation generation
 // There are two type of doc comments: ! and /
 

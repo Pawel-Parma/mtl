@@ -11,32 +11,55 @@ const Builtin = @import("builtin.zig");
 const Semantic = @This();
 allocator: std.mem.Allocator,
 printer: Printer,
-file: *File,
+file: File,
 lazy_analysis: bool,
 lazy_visited: std.StringArrayHashMapUnmanaged(void),
 
+selected: u32,
+global_scope: Declaration.Scope,
+all_scopes: Declaration.Scopes,
+scopes: Declaration.Scopes,
+
 pub const Error = error{
-    ParsingFailed,
+    SemanticAnalysisFailed,
 } || std.mem.Allocator.Error;
 
-pub fn init(allocator: std.mem.Allocator, printer: Printer, file: *File) Semantic {
+pub fn init(allocator: std.mem.Allocator, printer: Printer, file: File) !Semantic {
     return .{
         .allocator = allocator,
         .printer = printer,
         .file = file,
         .lazy_analysis = false,
         .lazy_visited = .empty,
+        .selected = 0,
+        .global_scope = try makeScope(allocator),
+        .all_scopes = .empty,
+        .scopes = .empty,
     };
 }
 
 pub fn analyze(self: *Semantic) !void {
     try self.populateGlobalScope();
     try self.startAnalysisFromMain();
-    self.file.printScopes();
+}
+
+fn makeScope(allocator: std.mem.Allocator) !Declaration.Scope {
+    const scope = try allocator.create(std.StringHashMap(Declaration));
+    scope.* = .init(allocator);
+    return scope;
+}
+
+fn appendScope(self: *Semantic, scope: Declaration.Scope) !void {
+    try self.scopes.append(self.allocator, scope);
+    try self.all_scopes.append(self.allocator, scope);
+}
+
+fn popScope(self: *Semantic) void {
+    _ = self.scopes.pop().?;
 }
 
 inline fn advance(self: *Semantic) void {
-    self.file.selected += 1;
+    self.selected += 1;
 }
 
 fn toAdvanceWithChildren(self: *Semantic, node_index: u32) u32 {
@@ -51,12 +74,12 @@ fn toAdvanceWithChildren(self: *Semantic, node_index: u32) u32 {
 }
 
 fn advanceWithChildren(self: *Semantic) void {
-    const to_advance = self.toAdvanceWithChildren(self.file.selected);
-    self.file.selected += to_advance;
+    const to_advance = self.toAdvanceWithChildren(self.selected);
+    self.selected += to_advance;
 }
 
 inline fn peek(self: *Semantic) Node {
-    return self.file.ast.items[self.file.selected];
+    return self.file.ast.items[self.selected];
 }
 
 inline fn get(self: *Semantic, node_index: u32) Node {
@@ -68,16 +91,16 @@ inline fn isIndexAtEnd(self: *Semantic, token_index: u32) bool {
 }
 
 inline fn isAtEnd(self: *Semantic) bool {
-    return self.isIndexAtEnd(self.file.selected);
+    return self.isIndexAtEnd(self.selected);
 }
 
 fn getPtrIfInScope(self: *Semantic, identifier: []const u8) ?*Declaration {
-    if (self.file.global_scope.getPtr(identifier)) |id| {
+    if (self.global_scope.getPtr(identifier)) |id| {
         return id;
     }
-    var i: usize = self.file.scopes.items.len;
+    var i: usize = self.scopes.items.len;
     while (i > 1) : (i -= 1) {
-        const scope = self.file.scopes.items[i - 1];
+        const scope = self.scopes.items[i - 1];
         if (scope.getPtr(identifier)) |id| {
             return id;
         }
@@ -90,19 +113,16 @@ inline fn isInScope(self: *Semantic, identifier: []const u8) bool {
 }
 
 fn getCurrentScope(self: *Semantic) *std.StringHashMap(Declaration) {
-    if (self.file.scopes.items.len > 0) {
-        return self.file.scopes.items[self.file.scopes.items.len - 1];
+    if (self.scopes.items.len > 0) {
+        return self.scopes.items[self.scopes.items.len - 1];
     }
-    return self.file.global_scope;
+    return self.global_scope;
 }
 
 fn reportError(self: *Semantic, comptime fmt: []const u8, args: anytype) Error {
     self.printer.print(fmt, args);
     self.printer.flush();
-    if (self.file.options.debug) {
-        @panic("Stack Trace!!!\n");
-    }
-    return Error.ParsingFailed;
+    return Error.SemanticAnalysisFailed;
 }
 
 fn populateGlobalScope(self: *Semantic) Error!void {
@@ -122,13 +142,11 @@ fn populateGlobalScope(self: *Semantic) Error!void {
 
 fn populateNotAnalized(self: *Semantic) Error!void {
     // self.printer.printColor("\n<Magenta:Pre>", .{});
-    // self.file.printScopes();
     var analized = false;
     var i: usize = 0;
     while (!analized) {
         i += 1;
         // self.printer.printColor("\n<Magenta:Mid:{d}>", .{i});
-        // self.file.printScopes();
 
         // self.lazy_visited = .init(self.allocator);
         // if (self.lazy_analysis) {
@@ -138,7 +156,7 @@ fn populateNotAnalized(self: *Semantic) Error!void {
         //     try self.lazy_visited.put(node_name, void{});
         // }
         analized = true;
-        var iterator = self.file.global_scope.iterator();
+        var iterator = self.global_scope.iterator();
         while (iterator.next()) |entry| {
             const declaration = entry.value_ptr;
             const name = entry.key_ptr.*;
@@ -191,7 +209,7 @@ fn declarationNode(self: *Semantic, comptime is_public: bool) !void {
     const declaration = self.peek();
     self.advance();
 
-    const identifier_index = self.file.selected;
+    const identifier_index = self.selected;
     const identifier_name = self.peek().string(self.file);
     self.advance();
     if (Declaration.Type.isPrimitive(identifier_name)) {
@@ -201,10 +219,10 @@ fn declarationNode(self: *Semantic, comptime is_public: bool) !void {
         return self.reportError("Cannot declare variable '{s}', shadows declaration\n", .{identifier_name});
     }
 
-    const type_expression_index = self.file.selected;
+    const type_expression_index = self.selected;
     self.advanceWithChildren();
 
-    const expression_index = self.file.selected;
+    const expression_index = self.selected;
     self.advanceWithChildren();
 
     const expression_type = try self.inferType(expression_index);
@@ -236,7 +254,7 @@ fn declarationNode(self: *Semantic, comptime is_public: bool) !void {
 fn inferType(self: *Semantic, node_index: u32) Error!Declaration.Type {
     const node = self.get(node_index);
     switch (node.kind) {
-        .IntDecimalLiteral, .IntBinaryLiteral, .IntOctalLiteral, .IntHexadecimalLiteral, .IntScientificLiteral => return .ComptimeInt,
+        .IntegerLiteral, .IntScientificLiteral => return .ComptimeInt,
         .FloatLiteral, .FloatScientificLiteral => return .ComptimeFloat,
         .BoolLiteral => return .Bool,
         .UnaryMinus, .UnaryNot => {
@@ -285,10 +303,10 @@ fn inferType(self: *Semantic, node_index: u32) Error!Declaration.Type {
             if (self.lazy_analysis) {
                 return self.reportError("Cannot call functions on top level declarations\n", .{});
             }
-            const prev_selected = self.file.selected;
-            self.file.selected = node_index;
+            const prev_selected = self.selected;
+            self.selected = node_index;
             const function_type = try self.callNode(null);
-            self.file.selected = prev_selected;
+            self.selected = prev_selected;
             return function_type;
         },
         .Builtin => {
@@ -413,7 +431,7 @@ fn resolveTypeIdentifier(self: *Semantic, node_index: u32) !?Declaration.Type {
 
 fn functionNode(self: *Semantic, is_public: bool) !void {
     const kind: Declaration.Kind = if (is_public) .PubFn else .Fn;
-    const node_index = self.file.selected;
+    const node_index = self.selected;
     self.advance();
     const node_name = self.peek().string(self.file);
     self.advance();
@@ -441,7 +459,7 @@ fn publicNode(self: *Semantic) !void {
 }
 
 fn startAnalysisFromMain(self: *Semantic) !void {
-    const main = self.file.global_scope.get("main") orelse {
+    const main = self.global_scope.get("main") orelse {
         return self.reportError("Function main not found\n", .{});
     };
 
@@ -467,14 +485,14 @@ fn startAnalysisFromMain(self: *Semantic) !void {
         return self.reportError("Function main can only have {any} as return types, found {s}\n", .{ main_allowed_return_types, main_return_type });
     }
 
-    self.file.selected = main_index;
+    self.selected = main_index;
     _ = try self.callNode(null);
 }
 
 fn scopeNode(self: *Semantic) Error!void {
-    const scope = try File.makeScope(self.allocator);
-    try self.file.appendScope(scope);
-    defer self.file.popScope();
+    const scope = try makeScope(self.allocator);
+    try self.appendScope(scope);
+    defer self.popScope();
 
     const node = self.peek();
     self.advance();
@@ -535,7 +553,7 @@ fn callNode(self: *Semantic, required_type: ?Declaration.Type) !Declaration.Type
     const parameters_index = declaration.node_index.? + 2;
     const parameters = self.get(parameters_index);
 
-    const arguments_index = self.file.selected;
+    const arguments_index = self.selected;
     const arguments = self.peek();
     self.advanceWithChildren();
 
@@ -544,13 +562,13 @@ fn callNode(self: *Semantic, required_type: ?Declaration.Type) !Declaration.Type
     }
 
     // TODO: add support for passing in types as parameters, eg. fn a(T: type, a: T, b: T) T {...}, same as lazy analysis
-    const parameters_scope = try File.makeScope(self.allocator);
+    const parameters_scope = try makeScope(self.allocator);
     var i: u32 = 1;
     var j: u32 = 1;
     while (i < arguments.children * 3) {
         const parameter_identifier = self.get(parameters_index + i + 1);
         const parameter_name = parameter_identifier.string(self.file);
-        if (self.file.global_scope.contains(parameter_name)) {
+        if (self.global_scope.contains(parameter_name)) {
             return self.reportError("Cannot declare variable '{s}', shadows declaration\n", .{parameter_name});
         }
         const parameter_identifier_type = self.get(parameters_index + i + 2);
@@ -571,14 +589,14 @@ fn callNode(self: *Semantic, required_type: ?Declaration.Type) !Declaration.Type
         j += self.toAdvanceWithChildren(arguments_index + j);
     }
 
-    const prev_selected = self.file.selected;
-    self.file.selected = declaration.node_index.? + 3 + self.toAdvanceWithChildren(declaration.node_index.? + 2);
+    const prev_selected = self.selected;
+    self.selected = declaration.node_index.? + 3 + self.toAdvanceWithChildren(declaration.node_index.? + 2);
     // TODO: change scope so non globals can be redclared
-    try self.file.appendScope(parameters_scope);
+    try self.appendScope(parameters_scope);
     try self.scopeNode();
     try self.checkScopeVarUsage(true);
-    self.file.popScope();
-    self.file.selected = prev_selected;
+    self.popScope();
+    self.selected = prev_selected;
 
     return function_type;
 }
@@ -627,7 +645,7 @@ fn mutationNode(self: *Semantic) !void {
     if (!identifier_declaration.symbol_type.allowsOperation(operation_node.kind)) {
         return self.reportError("Operation {any} is not allowed on type {any}\n", .{ operation_node.kind, identifier_declaration.symbol_type });
     }
-    const expression_node_index = self.file.selected;
+    const expression_node_index = self.selected;
     const expression_type = try self.inferType(expression_node_index);
     self.advanceWithChildren();
     if (!expression_type.allowsOperation(operation_node.kind)) {
@@ -643,7 +661,7 @@ fn returnNode(self: *Semantic) !void {
     const node = self.peek();
     self.advance();
     if (node.children == 1) {
-        _ = try self.inferType(self.file.selected);
+        _ = try self.inferType(self.selected);
         self.advanceWithChildren();
     }
 }
@@ -651,7 +669,7 @@ fn returnNode(self: *Semantic) !void {
 fn ignoreResultNode(self: *Semantic) !void {
     self.advance();
     self.advance();
-    _ = try self.inferType(self.file.selected);
+    _ = try self.inferType(self.selected);
     self.advanceWithChildren();
 }
 
@@ -677,7 +695,7 @@ fn builtinNode(self: *Semantic) !void {
     var i: u32 = 0;
     while (i < arguments.children) : (i += 1) {
         // TODO: verify arguments types
-        const argument_index = self.file.selected;
+        const argument_index = self.selected;
         _ = try self.inferType(argument_index + 1);
         self.advanceWithChildren();
     }

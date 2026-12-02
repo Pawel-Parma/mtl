@@ -8,31 +8,37 @@ const Node = @import("node.zig");
 const Parser = @This();
 allocator: std.mem.Allocator,
 printer: Printer,
-file: *File,
+file: File,
+
+ast: Node.Nodes,
+current: u32,
+success: bool,
 
 pub const Error = error{
     ParsingFailed,
 } || std.mem.Allocator.Error;
 
-pub fn init(allocator: std.mem.Allocator, printer: Printer, file: *File) Parser {
+pub fn init(allocator: std.mem.Allocator, printer: Printer, file: File) Parser {
     return .{
         .allocator = allocator,
         .printer = printer,
         .file = file,
+        .ast = .empty,
+        .current = 0,
+        .success = true,
     };
 }
 
 pub fn parse(self: *Parser) Error!void {
-    try self.file.ensureAstCapacity();
+    try self.ensureAstCapacity();
     while (!self.isAtEnd()) {
         self.parseTopLevelStatement() catch {
             self.synchronizeTopLevel();
         };
     }
-    if (!self.file.success) {
+    if (!self.success) {
         return Error.ParsingFailed;
     }
-    self.file.printAst();
 }
 
 fn parseTopLevelStatement(self: *Parser) Error!void {
@@ -41,7 +47,8 @@ fn parseTopLevelStatement(self: *Parser) Error!void {
         .Var, .Const => try self.parseDeclaration(),
         .Fn => try self.parseFunction(),
         .Pub => try self.parsePub(),
-        else => self.reportError("Unexpected top level token {any}\n", .{token}),
+        .Comment, .DocComment, .TopLevelDocComment => self.parseTopLevelComment(),
+        else => self.reportError("Unexpected top level token <Cyan:{any}>\n", .{token.kind}),
     };
 }
 
@@ -53,54 +60,58 @@ fn parseStatement(self: *Parser) Error!void {
         .Return => try self.parseReturn(),
         .Underscore => try self.parseUnderscore(),
         .Identifier, .At => try self.parseExpressionStatement(),
-        else => self.reportError("Unexpected token {any}\n", .{token}),
+        .Comment, .DocComment => self.parseComment(),
+        else => self.reportError("Unexpected token <Cyan:{any}>\n", .{token.kind}),
     };
+}
+inline fn ensureAstCapacity(self: *Parser) !void {
+    try self.ast.ensureTotalCapacity(self.allocator, self.file.tokens.items.len);
+}
+
+inline fn isComment(kind: Token.Kind) bool {
+    return kind == .Comment or kind == .DocComment;
 }
 
 inline fn index(self: *Parser) u32 {
-    return self.file.current;
+    return self.current;
+}
+
+inline fn nextIndex(self: *Parser) u32 {
+    // TODO: simplify
+    var i = self.current + 1;
+    while (i < self.file.tokens.items.len and isComment(self.file.tokens.items[i].kind)) {
+        i += 1;
+    }
+    return i;
 }
 
 inline fn advance(self: *Parser) void {
-    self.file.current += 1;
+    self.current = self.nextIndex();
 }
 
 inline fn advanceGetIndex(self: *Parser) u32 {
-    self.file.current += 1;
-    return self.file.current - 1;
+    const idx = self.index();
+    self.advance();
+    return idx;
 }
 
-// TODO: consider peek checking isAtEnd and returning EOF token instead of calling it before every time
 inline fn peek(self: *Parser) Token {
-    return self.file.tokens.items[self.file.current];
+    return self.file.tokens.items[self.index()];
 }
 
 inline fn peekNext(self: *Parser) Token {
-    return self.file.tokens.items[self.file.current + 1];
+    return self.file.tokens.items[self.nextIndex()];
 }
 
 inline fn isAtEnd(self: *Parser) bool {
-    return self.file.current >= self.file.tokens.items.len;
+    return self.peek().kind == .Eof;
 }
 
 inline fn isNextAtEnd(self: *Parser) bool {
-    return self.file.current + 1 >= self.file.tokens.items.len;
+    return self.peekNext().kind == .Eof;
 }
 
-inline fn checkEof(self: *Parser) !void {
-    if (self.isAtEnd()) {
-        return self.reportError("Unexpected end of file\n", .{});
-    }
-}
-
-inline fn checkEofNext(self: *Parser) !void {
-    if (self.isNextAtEnd()) {
-        return self.reportError("Unexpected end of file\n", .{});
-    }
-}
-
-fn expectOneOf(self: *Parser, comptime kinds: anytype) !Token {
-    try self.checkEof();
+fn expectOneOf(self: *Parser, comptime kinds: []const Token.Kind) !Token {
     const token = self.peek();
     inline for (kinds) |kind| {
         if (token.kind == kind) {
@@ -110,17 +121,17 @@ fn expectOneOf(self: *Parser, comptime kinds: anytype) !Token {
     }
 
     if (kinds.len == 1) {
-        if (kinds[0] == .SemiColon) {
-            return self.reportMissingSemiColon("Expected {any}\n", .{kinds[0]});
+        if (kinds[0] == .Semicolon) {
+            return self.reportMissingSemicolon("Expected <Cyan:{any}>, found <Cyan:{any}>\n", .{ kinds[0], token.kind });
         }
-        return self.reportError("Expected {any}, found {any}\n", .{ kinds[0], token.kind });
+        return self.reportError("Expected <Cyan:{any}>, found <Cyan:{any}>\n", .{ kinds[0], token.kind });
     } else {
-        return self.reportError("Expected {any}, found {any}\n", .{ kinds, token.kind });
+        return self.reportError("Expected <Cyan:{any}>, found <Cyan:{any}>\n", .{ kinds, token.kind });
     }
 }
 
 inline fn expect(self: *Parser, comptime kind: Token.Kind) !void {
-    _ = try self.expectOneOf(.{kind});
+    _ = try self.expectOneOf(&.{kind});
 }
 
 fn synchronizeTopLevel(self: *Parser) void {
@@ -143,11 +154,9 @@ fn synchronizeTopLevel(self: *Parser) void {
 fn synchronize(self: *Parser) void {
     while (!self.isAtEnd()) {
         const token = self.peek();
+        if (token.kind == .CurlyRight) break;
         self.advance();
-        switch (token.kind) {
-            .SemiColon, .CurlyRight => break,
-            else => {},
-        }
+        if (token.kind == .Semicolon) break;
     }
 }
 
@@ -156,15 +165,15 @@ inline fn makeLeaf(kind: Node.Kind, token_index: ?u32) Node {
 }
 
 inline fn pushNode(self: *Parser, node: Node) !void {
-    try self.file.ast.append(self.allocator, node);
+    try self.ast.append(self.allocator, node);
 }
 
 inline fn pushNodes(self: *Parser, nodes: []const Node) !void {
-    try self.file.ast.appendSlice(self.allocator, nodes);
+    try self.ast.appendSlice(self.allocator, nodes);
 }
 
 inline fn lastPushedIndex(self: *Parser) u32 {
-    return @intCast(self.file.ast.items.len - 1);
+    return @intCast(self.ast.items.len - 1);
 }
 
 fn nodesToHeapSlice(self: *Parser, nodes: anytype) ![]Node {
@@ -182,30 +191,39 @@ fn nodesToHeapSlice(self: *Parser, nodes: anytype) ![]Node {
     return slice.items;
 }
 
-fn reportErrorOffsetToken(self: *Parser, comptime fmt: []const u8, args: anytype, comptime offset_token: bool) Error {
-    self.file.success = false;
-    const len: u32 = @intCast(self.file.buffer.len);
-    var token = if (self.isAtEnd()) Token{ .kind = .Eof, .start = len - 1, .end = len } else self.peek();
-    if (offset_token) {
-        token.start += @intCast(token.len());
-    }
-    self.printer.printSourceLine(fmt, args, self.file, token);
+fn reportError(self: *Parser, comptime fmt: []const u8, args: anytype) Error {
+    self.success = false;
+    self.printer.printSourceLine(fmt, args, self.file, self.peek(), false);
     return Error.ParsingFailed;
 }
 
-fn reportError(self: *Parser, comptime fmt: []const u8, args: anytype) Error {
-    return self.reportErrorOffsetToken(fmt, args, false);
+fn reportMissingSemicolon(self: *Parser, comptime fmt: []const u8, args: anytype) Error {
+    self.success = false;
+
+    var idx = self.current;
+    while (idx > 0) {
+        idx -= 1;
+        if (!isComment(self.file.tokens.items[idx].kind)) {
+            break;
+        }
+    }
+    const token = self.file.tokens.items[idx];
+
+    self.printer.printSourceLine(fmt, args, self.file, token, true);
+    return Error.ParsingFailed;
 }
 
-fn reportMissingSemiColon(self: *Parser, comptime fmt: []const u8, args: anytype) Error {
-    self.file.current -= 1;
-    const err = self.reportErrorOffsetToken(fmt, args, true);
-    return err;
+fn parseTopLevelComment(self: *Parser) void {
+    self.advance();
+}
+
+fn parseComment(self: *Parser) void {
+    self.advance();
 }
 
 fn parseDeclaration(self: *Parser) !void {
     const declaration_index = self.index();
-    const declaration = try self.expectOneOf(.{ .Var, .Const });
+    const declaration = try self.expectOneOf(&.{ .Var, .Const });
     try self.pushNode(.{ .kind = .Declaration, .children = 3, .token_index = declaration_index });
 
     const name_identifier_index = self.index();
@@ -213,22 +231,21 @@ fn parseDeclaration(self: *Parser) !void {
     try self.pushNode(makeLeaf(.Identifier, name_identifier_index));
 
     const token = switch (declaration.kind) {
-        .Const => try self.expectOneOf(.{ .Colon, .Equals }),
-        .Var => try self.expectOneOf(.{ .Colon, .ColonEquals }),
+        .Const => try self.expectOneOf(&.{ .Colon, .Equals }),
+        .Var => try self.expectOneOf(&.{ .Colon, .ColonEquals }),
         else => unreachable,
     };
     if (token.kind == .Colon) {
-        // TODO: remove TypeExpression in favor of Expression
-        try self.pushNode(.{ .kind = .TypeExpression, .children = 1 });
+        try self.pushNode(.{ .kind = .Expression, .children = 1 });
         const expression = try self.parseExpressionWithPrecedence(Token.Precedence.Lowest);
         try self.pushNodes(expression);
         try self.expect(.Equals);
     } else {
-        try self.pushNode(makeLeaf(.TypeExpression, null));
+        try self.pushNode(makeLeaf(.Expression, null));
     }
 
     try self.parseExpression();
-    try self.expect(.SemiColon);
+    try self.expect(.Semicolon);
 }
 
 fn parseFunction(self: *Parser) !void {
@@ -274,7 +291,7 @@ fn parseParameters(self: *Parser) !void {
         self.advance();
     }
 
-    self.file.ast.items[parameters_index].children = children;
+    self.ast.items[parameters_index].children = children;
 }
 
 fn parseParameter(self: *Parser) !void {
@@ -299,7 +316,7 @@ fn parsePub(self: *Parser) !void {
     return switch (token.kind) {
         .Var, .Const => self.parseDeclaration(),
         .Fn => self.parseFunction(),
-        else => self.reportError("unexpected token {any} after pub\n", .{token}),
+        else => self.reportError("unexpected token <Cyan:{any}> after pub\n", .{token.kind}),
     };
 }
 
@@ -309,27 +326,32 @@ fn parseBlock(self: *Parser) Error!void {
     const scope_index = self.lastPushedIndex();
 
     var children: u32 = 0;
-    while (!self.isAtEnd() and self.peek().kind != .CurlyRight) : (children += 1) {
+    while (!self.isAtEnd() and self.peek().kind != .CurlyRight) {
+        if (isComment(self.peek().kind)) {
+            self.parseComment();
+            continue;
+        }
         self.parseStatement() catch {
             self.synchronize();
             continue;
         };
+        children += 1;
     }
     try self.expect(.CurlyRight);
 
-    self.file.ast.items[scope_index].children = children;
+    self.ast.items[scope_index].children = children;
 }
 
 fn parseReturn(self: *Parser) !void {
     const return_index = self.index();
     try self.expect(.Return);
-    if (!self.isAtEnd() and self.peek().kind != .SemiColon) {
+    if (!self.isAtEnd() and self.peek().kind != .Semicolon) {
         try self.pushNode(.{ .kind = .Return, .children = 1, .token_index = return_index });
         try self.parseExpression();
     } else {
         try self.pushNode(.{ .kind = .Return, .children = 0, .token_index = return_index });
     }
-    try self.expect(.SemiColon);
+    try self.expect(.Semicolon);
 }
 
 fn parseUnderscore(self: *Parser) !void {
@@ -337,16 +359,16 @@ fn parseUnderscore(self: *Parser) !void {
     try self.pushNode(.{ .kind = .IgnoreResult, .children = 1 });
     try self.expect(.Equals);
     try self.parseExpression();
-    try self.expect(.SemiColon);
+    try self.expect(.Semicolon);
 }
 
 fn parseExpressionStatement(self: *Parser) !void {
-    const id = try self.expectOneOf(.{ .Identifier, .At });
+    const start_index = self.index();
+    const id = try self.expectOneOf(&.{ .Identifier, .At });
     switch (id.kind) {
         .Identifier => {
             try self.pushNode(.{ .kind = .ExpressionStatement, .children = 1 });
-            self.file.current -= 1;
-            try self.checkEofNext();
+            self.current = start_index;
             const token_next = self.peekNext();
             switch (token_next.kind) {
                 .ParenLeft => {
@@ -372,7 +394,7 @@ fn parseExpressionStatement(self: *Parser) !void {
                 },
                 else => {
                     self.advance();
-                    return self.reportError("Unexpected token {any} in parseExpressionStatement\n", .{token_next.kind});
+                    return self.reportError("Unexpected token <Cyan:{any}> in parseExpressionStatement\n", .{token_next.kind});
                 },
             }
         },
@@ -390,7 +412,7 @@ fn parseExpressionStatement(self: *Parser) !void {
         else => unreachable,
     }
 
-    try self.expect(.SemiColon);
+    try self.expect(.Semicolon);
 }
 
 inline fn parseExpression(self: *Parser) !void {
@@ -412,11 +434,11 @@ fn parseExpressionWithPrecedence(self: *Parser, precedence: Token.Precedence) Er
 }
 
 fn parsePrefix(self: *Parser) Error![]Node {
-    try self.checkEof();
+    const start_index = self.index();
     const token = self.peek();
     const token_index = self.advanceGetIndex();
     switch (token.kind) {
-        .Identifier, .IntDecimalLiteral, .IntBinaryLiteral, .IntOctalLiteral, .IntHexadecimalLiteral, .IntScientificLiteral, .FloatLiteral, .FloatScientificLiteral, .BoolLiteral => {
+        .Identifier, .IntegerLiteral, .IntegerScientificLiteral, .FloatLiteral, .FloatScientificLiteral, .BoolLiteral => {
             return self.nodesToHeapSlice(makeLeaf(Node.Kind.fromTokenKind(token.kind), token_index));
         },
         .Minus, .Not => {
@@ -448,13 +470,14 @@ fn parsePrefix(self: *Parser) Error![]Node {
             return self.nodesToHeapSlice(.{ builtin_node, identifier_node, arguments });
         },
         else => {
-            self.file.current -= 1;
-            return self.reportError("Unexpected prefix: {any}\n", .{token.kind});
+            self.current = start_index;
+            return self.reportError("Unexpected prefix: <Cyan:{any}>\n", .{token.kind});
         },
     }
 }
 
 fn parseInfixOrSuffix(self: *Parser, left: []Node) ![]Node {
+    const start_index = self.index();
     const token = self.peek();
     const token_index = self.advanceGetIndex();
     switch (token.kind) {
@@ -474,8 +497,8 @@ fn parseInfixOrSuffix(self: *Parser, left: []Node) ![]Node {
             return self.nodesToHeapSlice(.{ call, left, arguments });
         },
         else => {
-            self.file.current -= 1;
-            return self.reportError("Unexpected infix or suffix: {any}\n", .{token.kind});
+            self.current = start_index;
+            return self.reportError("Unexpected infix or suffix: <Cyan:{any}>\n", .{token.kind});
         },
     }
 }

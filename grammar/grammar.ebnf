@@ -73,12 +73,13 @@ EXPRESSION_STATEMENT = ( ( IDENTIFIER
 
 END_OF_STATEMENT = ';' ;
 
+(* TODO: add TopLevelDocComment adn DocComments with placement rules *)
 COMMENT = '//'
         , { comment_char } ;
 
 comment_char = ? any character except newline ? ;
 
-(* TODO: add precedence, meaby convert to peg *)
+(* TODO: add precedence? *)
 EXPRESSION = prefix_expression
            | infix_or_suffix_expression ;
 
