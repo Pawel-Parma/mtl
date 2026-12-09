@@ -1,0 +1,10 @@
+# Ignore Tree-sitter generated  code
+grammar/tree-sitter-mtl/Makefile linguist-generated
+grammar/tree-sitter-mtl/src/** linguist-generated=true
+grammar/tree-sitter-mtl/bindings/** linguist-generated=true
+grammar/tree-sitter-mtl/node_modules/** linguist-vendored=true
+grammar/tree-sitter-mtl/package-lock.json linguist-generated=true
+
+
+
+

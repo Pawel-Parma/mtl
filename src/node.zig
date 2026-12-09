@@ -6,8 +6,8 @@ const Token = @import("token.zig");
 pub const Nodes = std.ArrayList(Node);
 
 const Node = @This();
-token_index: ?u32 = null,
-children: u32,
+token_index: ?usize = null,
+children: usize,
 kind: Kind,
 
 pub const Kind = enum {
@@ -71,9 +71,9 @@ pub const Kind = enum {
         return switch (kind) {
             .Identifier => .Identifier,
             .IntegerLiteral => .IntegerLiteral,
-            .IntegerScientificLiteral => .IntScientificLiteral,
             .FloatLiteral => .FloatLiteral,
-            .FloatScientificLiteral => .FloatScientificLiteral,
+            // ComplexLiteral => ,
+            // QuaternionLiteral => ,
             .BoolLiteral => .BoolLiteral,
 
             .Not => .UnaryNot,
@@ -85,9 +85,9 @@ pub const Kind = enum {
             .DoubleEquals => .BinaryDoubleEquals,
             .BangEquals => .BinaryBangEquals,
             .GraterThan => .BinaryGraterThan,
-            .GraterEqualsThan => .BinaryGraterEqualsThan,
+            .GraterThanEquals => .BinaryGraterEqualsThan,
             .LesserThan => .BinaryLesserThan,
-            .LesserEqualsThan => .BinaryLesserEqualsThan,
+            .LesserThanEquals => .BinaryLesserEqualsThan,
             .And => .BinaryAnd,
             .Or => .BinaryOr,
             .Xor => .BinaryXor,

@@ -21,15 +21,17 @@ pub const Kind = enum {
     Pub,
     Var,
     Const,
+    Fn,
+    Return,
 
     Colon,
     Equals,
     ColonEquals,
 
     IntegerLiteral,
-    IntegerScientificLiteral,
     FloatLiteral,
-    FloatScientificLiteral,
+    ComplexLiteral,
+    QuaternionLiteral,
     BoolLiteral,
 
     Identifier,
@@ -39,49 +41,63 @@ pub const Kind = enum {
     Star,
     Slash,
     Percent,
+    Bang,
+    Ampersend,
+    Pipe,
+    Caret,
 
     PlusEquals,
     MinusEquals,
     StarEquals,
     SlashEquals,
     PercentEquals,
+    AmpersendEquals,
+    PipeEquals,
+    CaretEquals,
+
+    Not,
+    And,
+    Or,
+    Xor,
 
     GraterThan,
     LesserThan,
 
     DoubleEquals,
     BangEquals,
-    GraterEqualsThan,
-    LesserEqualsThan,
-
-    And,
-    Not,
-    Or,
-    Xor,
+    GraterThanEquals,
+    LesserThanEquals,
 
     ParenLeft,
     ParenRight,
     CurlyLeft,
     CurlyRight,
 
-    Bang,
-
-    Fn,
-    Return,
-
     Comma,
+    Period,
     Semicolon,
-    Underscore,
-
     At,
+    Underscore,
 };
+
+pub inline fn len(self: *const Token) usize {
+    return self.end - self.start;
+}
+
+pub inline fn string(self: *const Token, buffer: []const u8) []const u8 {
+    return buffer[self.start..self.end];
+}
 
 pub const Precedence = enum {
     Lowest,
-    Xor,
     Or,
+    Xor,
     And,
     Equality,
+    Comparison,
+    BinaryOr,
+    BinaryXor,
+    BinaryAnd,
     Sum,
     Product,
     Prefix,
@@ -97,10 +113,14 @@ pub inline fn precedence(self: *const Token) Precedence {
         .Or => .Or,
         .Xor => .Xor,
         .And => .And,
-        .DoubleEquals, .BangEquals, .GraterThan, .GraterEqualsThan, .LesserThan, .LesserEqualsThan => .Equality,
+        .DoubleEquals, .BangEquals => .Equality,
+        .GraterThan, .GraterThanEquals, .LesserThan, .LesserThanEquals => .Comparison,
+        .Pipe => .BinaryOr,
+        .Caret => .BinaryXor,
+        .Ampersend => .BinaryAnd,
         .Plus, .Minus => .Sum,
         .Star, .Slash, .Percent => .Product,
-        .Not => .Prefix,
+        .Not, .Bang => .Prefix,
         .ParenLeft => .Suffix,
         else => .Lowest,
     };
@@ -114,69 +134,82 @@ pub const Associativity = enum {
 pub inline fn associativity(self: *const Token) Associativity {
     return switch (self.kind) {
         .Plus, .Minus, .Star, .Slash, .Percent => .Left,
-        .DoubleEquals, .BangEquals, .GraterThan, .GraterEqualsThan, .LesserThan, .LesserEqualsThan => .Left,
-        .And, .Or, .Xor => .Left,
-        .Not => .Right,
+        .DoubleEquals, .BangEquals, .GraterThan, .GraterThanEquals, .LesserThan, .LesserThanEquals => .Left,
+        .And, .Ampersend, .Or, .Pipe, .Xor, .Caret => .Left,
+        .Not, .Bang => .Right,
         .ParenLeft => .Left,
-        else => .Left,
+        else => unreachable,
     };
 }
 
 pub const keywords: std.StaticStringMap(Kind) = .initComptime([_]struct { []const u8, Token.Kind }{
     .{ "pub", .Pub },
-    .{ "const", .Const },
     .{ "var", .Var },
-    .{ "true", .BoolLiteral },
-    .{ "false", .BoolLiteral },
-    .{ "and", .And },
-    .{ "or", .Or },
-    .{ "not", .Not },
+    .{ "const", .Const },
     .{ "fn", .Fn },
     .{ "return", .Return },
+    .{ "not", .Not },
+    .{ "and", .And },
+    .{ "or", .Or },
+    .{ "xor", .Xor },
+});
+
+pub const primitive_values: std.StaticStringMap(Kind) = .initComptime([_]struct { []const u8, Token.Kind }{
+    .{ "true", .BoolLiteral },
+    .{ "false", .BoolLiteral },
 });
 
 pub fn getCorrespondingKind(char: u8) Token.Kind {
     return switch (char) {
-        ';' => .Semicolon,
-        ',' => .Comma,
+        ':' => .Colon,
+        '=' => .Equals,
+        '+' => .Plus,
+        '-' => .Minus,
+        '*' => .Star,
+        '/' => .Slash,
+        '%' => .Percent,
+        '!' => .Bang,
+        '&' => .Ampersend,
+        '|' => .Pipe,
+        '^' => .Caret,
+        '>' => .GraterThan,
+        '<' => .LesserThan,
         '(' => .ParenLeft,
         ')' => .ParenRight,
         '{' => .CurlyLeft,
         '}' => .CurlyRight,
-        '-' => .Minus,
-        '+' => .Plus,
-        '*' => .Star,
-        '%' => .Percent,
-        ':' => .Colon,
-        '=' => .Equals,
-        '>' => .GraterThan,
-        '<' => .LesserThan,
-        '^' => .Xor,
-        '!' => .Bang,
+        ',' => .Comma,
+        '.' => .Period,
+        ';' => .Semicolon,
         '@' => .At,
+        '_' => .Underscore,
         else => unreachable,
     };
 }
 
 pub fn getCorrespondingKindEquals(char: u8) Token.Kind {
     return switch (char) {
+        ':' => .ColonEquals,
+        '=' => .DoubleEquals,
         '+' => .PlusEquals,
         '-' => .MinusEquals,
         '*' => .StarEquals,
+        '/' => .SlashEquals,
         '%' => .PercentEquals,
-        ':' => .ColonEquals,
-        '=' => .DoubleEquals,
-        '>' => .GraterEqualsThan,
-        '<' => .LesserEqualsThan,
         '!' => .BangEquals,
+        '&' => .AmpersendEquals,
+        '|' => .PipeEquals,
+        '^' => .CaretEquals,
+        '>' => .GraterThanEquals,
+        '<' => .LesserThanEquals,
         else => unreachable,
     };
 }
-
-pub inline fn len(self: *const Token) usize {
-    return self.end - self.start;
-}
-
-pub inline fn string(self: *const Token, buffer: []const u8) []const u8 {
-    return buffer[self.start..self.end];
+test "every operator with precedence has an associativity" {
+    inline for (std.meta.tags(Kind)) |kind| {
+        const tok = Token{ .start = 0, .end = 1, .kind = kind };
+        if (tok.precedence() != .Lowest) {
+            _ = tok.associativity();
+        }
+    }
 }

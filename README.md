@@ -67,5 +67,5 @@ fn add(a: u8, b: u8) u8 {
 ```
 
 ## TODO:
- - Add tests to tokenizer, printer, args and parser
+ - Add tests to tokenizer, printer, parser
      

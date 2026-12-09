@@ -1,31 +1,30 @@
 const std = @import("std");
 
-const Printer = @import("printer.zig");
 const File = @import("file.zig");
 const Token = @import("token.zig");
 const Node = @import("node.zig");
 
+const Diagnostic = @import("diagnostic.zig");
+
 const Parser = @This();
 allocator: std.mem.Allocator,
-printer: Printer,
 file: File,
 
 ast: Node.Nodes,
-current: u32,
-success: bool,
+current: usize,
+diagnostics: Diagnostic.Diagnostics,
 
 pub const Error = error{
     ParsingFailed,
 } || std.mem.Allocator.Error;
 
-pub fn init(allocator: std.mem.Allocator, printer: Printer, file: File) Parser {
+pub fn init(allocator: std.mem.Allocator, file: File) Parser {
     return .{
         .allocator = allocator,
-        .printer = printer,
         .file = file,
         .ast = .empty,
         .current = 0,
-        .success = true,
+        .diagnostics = .empty,
     };
 }
 
@@ -36,7 +35,7 @@ pub fn parse(self: *Parser) Error!void {
             self.synchronizeTopLevel();
         };
     }
-    if (!self.success) {
+    if (self.diagnostics.items.len != 0) {
         return Error.ParsingFailed;
     }
 }
@@ -72,11 +71,11 @@ inline fn isComment(kind: Token.Kind) bool {
     return kind == .Comment or kind == .DocComment;
 }
 
-inline fn index(self: *Parser) u32 {
+inline fn index(self: *Parser) usize {
     return self.current;
 }
 
-inline fn nextIndex(self: *Parser) u32 {
+inline fn nextIndex(self: *Parser) usize {
     // TODO: simplify
     var i = self.current + 1;
     while (i < self.file.tokens.items.len and isComment(self.file.tokens.items[i].kind)) {
@@ -89,7 +88,7 @@ inline fn advance(self: *Parser) void {
     self.current = self.nextIndex();
 }
 
-inline fn advanceGetIndex(self: *Parser) u32 {
+inline fn advanceGetIndex(self: *Parser) usize {
     const idx = self.index();
     self.advance();
     return idx;
@@ -160,7 +159,7 @@ fn synchronize(self: *Parser) void {
     }
 }
 
-inline fn makeLeaf(kind: Node.Kind, token_index: ?u32) Node {
+inline fn makeLeaf(kind: Node.Kind, token_index: ?usize) Node {
     return .{ .kind = kind, .children = 0, .token_index = token_index };
 }
 
@@ -172,7 +171,7 @@ inline fn pushNodes(self: *Parser, nodes: []const Node) !void {
     try self.ast.appendSlice(self.allocator, nodes);
 }
 
-inline fn lastPushedIndex(self: *Parser) u32 {
+inline fn lastPushedIndex(self: *Parser) usize {
     return @intCast(self.ast.items.len - 1);
 }
 
@@ -192,14 +191,11 @@ fn nodesToHeapSlice(self: *Parser, nodes: anytype) ![]Node {
 }
 
 fn reportError(self: *Parser, comptime fmt: []const u8, args: anytype) Error {
-    self.success = false;
-    self.printer.printSourceLine(fmt, args, self.file, self.peek(), false);
+    try self.diagnostics.append(self.allocator, try .init(self.allocator, fmt, args, self.peek(), false));
     return Error.ParsingFailed;
 }
 
 fn reportMissingSemicolon(self: *Parser, comptime fmt: []const u8, args: anytype) Error {
-    self.success = false;
-
     var idx = self.current;
     while (idx > 0) {
         idx -= 1;
@@ -209,7 +205,7 @@ fn reportMissingSemicolon(self: *Parser, comptime fmt: []const u8, args: anytype
     }
     const token = self.file.tokens.items[idx];
 
-    self.printer.printSourceLine(fmt, args, self.file, token, true);
+    try self.diagnostics.append(self.allocator, try .init(self.allocator, fmt, args, token, true));
     return Error.ParsingFailed;
 }
 
@@ -273,7 +269,7 @@ fn parseParameters(self: *Parser) !void {
     try self.pushNode(.{ .kind = .Parameters, .children = 0 });
     const parameters_index = self.lastPushedIndex();
 
-    var children: u32 = 0;
+    var children: usize = 0;
     if (!self.isAtEnd() and self.peek().kind != .ParenRight) {
         try self.parseParameter();
         children += 1;
@@ -325,7 +321,7 @@ fn parseBlock(self: *Parser) Error!void {
     try self.pushNode(.{ .kind = .Scope, .children = 0 });
     const scope_index = self.lastPushedIndex();
 
-    var children: u32 = 0;
+    var children: usize = 0;
     while (!self.isAtEnd() and self.peek().kind != .CurlyRight) {
         if (isComment(self.peek().kind)) {
             self.parseComment();
@@ -425,7 +421,8 @@ fn parseExpressionWithPrecedence(self: *Parser, precedence: Token.Precedence) Er
     var left = try self.parsePrefix();
     while (!self.isAtEnd()) {
         const next = self.peek();
-        if (next.precedence().lessThan(precedence) or (next.precedence() == precedence and next.associativity() == .Left)) {
+        const next_precedence = next.precedence();
+        if (next_precedence == .Lowest or next_precedence.lessThan(precedence) or (next_precedence == precedence and next.associativity() == .Left)) {
             break;
         }
         left = try self.parseInfixOrSuffix(left);
@@ -438,7 +435,7 @@ fn parsePrefix(self: *Parser) Error![]Node {
     const token = self.peek();
     const token_index = self.advanceGetIndex();
     switch (token.kind) {
-        .Identifier, .IntegerLiteral, .IntegerScientificLiteral, .FloatLiteral, .FloatScientificLiteral, .BoolLiteral => {
+        .Identifier, .IntegerLiteral, .FloatLiteral, .BoolLiteral => {
             return self.nodesToHeapSlice(makeLeaf(Node.Kind.fromTokenKind(token.kind), token_index));
         },
         .Minus, .Not => {
@@ -481,7 +478,7 @@ fn parseInfixOrSuffix(self: *Parser, left: []Node) ![]Node {
     const token = self.peek();
     const token_index = self.advanceGetIndex();
     switch (token.kind) {
-        .Plus, .Minus, .Star, .Slash, .Percent, .DoubleEquals, .BangEquals, .GraterThan, .GraterEqualsThan, .LesserThan, .LesserEqualsThan, .And, .Or, .Xor => {
+        .Plus, .Minus, .Star, .Slash, .Percent, .DoubleEquals, .BangEquals, .GraterThan, .GraterThanEquals, .LesserThan, .LesserThanEquals, .And, .Or, .Xor => {
             const kind: Node.Kind = switch (token.kind) {
                 .Minus => .BinaryMinus,
                 else => Node.Kind.fromTokenKind(token.kind),
@@ -507,7 +504,7 @@ fn parseArguments(self: *Parser) ![]Node {
     var arguments: std.ArrayList(Node) = .empty;
     try arguments.append(self.allocator, .{ .kind = .Arguments, .children = 0 });
 
-    var children: u32 = 0;
+    var children: usize = 0;
     if (!self.isAtEnd() and self.peek().kind != .ParenRight) {
         try self.parseArgument(&arguments);
         children += 1;

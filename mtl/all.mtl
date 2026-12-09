@@ -517,11 +517,11 @@ pub fn main() void {
     const n12: bool = 1 <= 1; 
     const n13: bool = 1 <= 1; 
 
-    const n14: bool = true and true; 
     const n15: bool = not false; 
+    const n14: bool = true and true; 
     const n16: bool = true or false; 
-    const n17: bool = true ^ false; 
-    const n18 = 18 ^ 12; 
+    const n17: bool = true xor false; 
+    const n18 = 18 xor 12; 
 
     var mo: u32 = 12;
     mo = 8;

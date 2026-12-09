@@ -10,8 +10,8 @@ allocator: std.mem.Allocator,
 
 path: []const u8,
 buffer: []const u8,
-tokens: *const Token.Tokens = &.empty,
-ast: *const std.ArrayList(Node) = &.empty,
+tokens: Token.Tokens = .empty,
+ast: std.ArrayList(Node) = .empty,
 
 pub fn init(io: std.Io, dir: std.Io.Dir, allocator: std.mem.Allocator, file_path: []const u8) !File {
     return .{
@@ -29,7 +29,7 @@ pub fn initFromBuffer(allocator: std.mem.Allocator, path: []const u8, source: []
     };
 }
 
-pub fn deinit(self: File) void {
+pub fn deinit(self: *const File) void {
     self.allocator.free(self.buffer);
 }
 

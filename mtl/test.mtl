@@ -1,5 +1,14 @@
+fn sqrt(x: u64) u64 {
+ // TODO: 
+ return x;
+}
 pub fn main() void {
-    const a = 1 + 2 * 3;
-    _ = a;
-    return;
+ const a = 1;
+ const b = 2;
+ const c = 4;
+ const delta = sqrt(b * b - 4 * a * c);
+ const x1 = (- b + delta) / (2 * a);
+ const x2 = (- b - delta) / (2 * a);
+ _ = x1;
+ _ = x2;
 }

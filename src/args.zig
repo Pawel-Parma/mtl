@@ -1,10 +1,8 @@
 const std = @import("std");
 
-const Printer = @import("printer.zig");
-
 const Args = @This();
+
 allocator: std.mem.Allocator,
-printer: Printer,
 options: Options,
 args: []const [:0]const u8,
 args_map: std.StringHashMap(?[]const u8),
@@ -16,17 +14,38 @@ pub const Options = struct {
     };
 };
 
-pub fn init(allocator: std.mem.Allocator, printer: Printer, raw_args: std.process.Args) !Args {
-    const args = try raw_args.toSlice(allocator);
-    return initFromSlice(allocator, printer, args);
-}
+pub const Action = enum {
+    Compile,
+    PrintHelp,
+    PrintVersion,
+};
 
-pub fn initFromSlice(allocator: std.mem.Allocator, printer: Printer, args: []const [:0]const u8) !Args {
+pub const version_text = "<Blue:0.0.0>\n";
+pub const help_text =
+    \\<Yellow:Usage:> <Green:mtl> <Dim:[options]> <Cyan:\<file_path\>>
+    \\
+    \\<Yellow:Options:>
+    \\  <Cyan:-h>, <Cyan:--help>         Show help message
+    \\  <Cyan:-v>, <Cyan:--version>      Print version
+    \\  <Cyan:-d>, <Cyan:--debug>        Enable debug mode
+    \\
+;
+
+pub fn init(allocator: std.mem.Allocator, raw_args: std.process.Args) !Args {
+    const args = try raw_args.toSlice(allocator);
     return .{
         .allocator = allocator,
-        .printer = printer,
         .options = .default,
         .args = args,
+        .args_map = try createArgsMap(allocator, args),
+    };
+}
+
+pub fn initFromSlice(allocator: std.mem.Allocator, args: []const [:0]const u8) !Args {
+    return .{
+        .allocator = allocator,
+        .options = .default,
+        .args = try allocator.dupe([:0]const u8, args),
         .args_map = try createArgsMap(allocator, args),
     };
 }
@@ -40,19 +59,24 @@ fn contains(self: *const Args, comptime string: []const u8) bool {
     return self.args_map.contains(string);
 }
 
-pub fn process(self: *Args) bool {
+pub fn process(self: *Args) Action {
     if (self.args.len == 1 or self.contains("--help") or self.contains("-h")) {
-        self.printUsage();
-        return true;
+        return .PrintHelp;
     }
+
     if (self.contains("--version") or self.contains("-v")) {
-        self.printVersion();
-        return true;
+        return .PrintVersion;
     }
+
     if (self.contains("--debug") or self.contains("-d")) {
         self.options.debug = true;
     }
-    return false;
+
+    if (self.getMainFilePath() == null) {
+        return .PrintHelp;
+    }
+
+    return .Compile;
 }
 
 pub fn getMainFilePath(self: *const Args) ?[]const u8 {
@@ -62,22 +86,6 @@ pub fn getMainFilePath(self: *const Args) ?[]const u8 {
         }
     }
     return null;
-}
-
-pub fn printUsage(self: *const Args) void {
-    self.printer.printColor(
-        \\<Yellow:Usage:> <Green:mtl> <Dim:[options]> <Cyan:\<file_path\>>
-        \\
-        \\<Yellow:Options:>
-        \\  <Cyan:-h>, <Cyan:--help>         Show help message
-        \\  <Cyan:-v>, <Cyan:--version>      Print version
-        \\  <Cyan:-d>, <Cyan:--debug>        Enable debug mode
-        \\
-    , .{});
-}
-
-fn printVersion(self: *const Args) void {
-    self.printer.printColor("<Blue:0.0.0>\n", .{});
 }
 
 fn createArgsMap(allocator: std.mem.Allocator, args: []const [:0]const u8) !std.StringHashMap(?[]const u8) {
@@ -90,4 +98,54 @@ fn createArgsMap(allocator: std.mem.Allocator, args: []const [:0]const u8) !std.
         }
     }
     return map;
+}
+
+test "Version" {
+    const allocator = std.testing.allocator;
+
+    {
+        var args = try Args.initFromSlice(allocator, &.{ "mtl", "--version" });
+        defer args.deinit();
+        try std.testing.expectEqual(Args.Action.PrintVersion, args.process());
+    }
+    {
+        var args = try Args.initFromSlice(allocator, &.{ "mtl", "--version", "main.mtl" });
+        defer args.deinit();
+        try std.testing.expectEqual(Args.Action.PrintVersion, args.process());
+    }
+}
+
+test "Help" {
+    const allocator = std.testing.allocator;
+
+    {
+        var args = try Args.initFromSlice(allocator, &.{ "mtl", "-h" });
+        defer args.deinit();
+        try std.testing.expectEqual(Args.Action.PrintHelp, args.process());
+    }
+
+    {
+        var args = try Args.initFromSlice(allocator, &.{ "mtl", "-h", "main.mtl" });
+        defer args.deinit();
+        try std.testing.expectEqual(Args.Action.PrintHelp, args.process());
+    }
+}
+
+test "Debug" {
+    const allocator = std.testing.allocator;
+
+    var args = try Args.initFromSlice(allocator, &.{ "mtl", "--debug", "main.mtl" });
+    defer args.deinit();
+    try std.testing.expectEqual(Args.Action.Compile, args.process());
+    try std.testing.expect(args.options.debug);
+    try std.testing.expectEqualStrings("main.mtl", args.getMainFilePath().?);
+}
+
+test "Compile" {
+    const allocator = std.testing.allocator;
+
+    var args = try Args.initFromSlice(allocator, &.{ "mtl", "main.mtl" });
+    defer args.deinit();
+    try std.testing.expectEqual(Args.Action.Compile, args.process());
+    try std.testing.expectEqualStrings("main.mtl", args.getMainFilePath().?);
 }

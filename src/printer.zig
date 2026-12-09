@@ -6,6 +6,7 @@ const Token = @import("token.zig");
 const Node = @import("node.zig");
 const Declaration = @import("declaration.zig");
 const Semantic = @import("semantic.zig");
+const Diagnostic = @import("diagnostic.zig");
 
 const Printer = @This();
 io: std.Io,
@@ -67,10 +68,10 @@ pub const Ansi = struct {
     };
 };
 
-pub fn init(io: std.Io, writer: *std.Io.File.Writer) Printer {
+pub fn init(io: std.Io, writer: *std.Io.Writer) Printer {
     return .{
         .io = io,
-        .writer = &writer.interface,
+        .writer = writer,
     };
 }
 
@@ -137,13 +138,12 @@ pub fn pad(self: *const Printer, count: usize) void {
     }
 }
 
-fn printErrorLocation(
+fn printErrorLocation2(
     self: *Printer,
     file_path: []const u8,
     line_number: usize,
     column: usize,
-    comptime fmt: []const u8,
-    args: anytype,
+    msg: []const u8,
 ) void {
     self.applyCode(.Yellow);
     self.applyCode(.Bold);
@@ -151,7 +151,7 @@ fn printErrorLocation(
     self.applyCode(.Red);
     self.print("error: ", .{});
     self.applyCode(.Reset);
-    self.printColor(fmt, args);
+    self.printColor("{s}", .{msg});
 }
 
 fn printErrorUnderline(self: *Printer, column: usize, token: Token, line: []const u8) void {
@@ -170,10 +170,9 @@ fn printErrorUnderline(self: *Printer, column: usize, token: Token, line: []cons
     self.print("\n", .{});
 }
 
-pub fn printSourceLine(
+pub fn printSourceLine2(
     self: *Printer,
-    comptime fmt: []const u8,
-    args: anytype,
+    msg: []const u8,
     file: File,
     token_: Token,
     offset_token: bool,
@@ -222,7 +221,7 @@ pub fn printSourceLine(
     };
 
     const err_column = token.start - err_line_start;
-    self.printErrorLocation(file.path, err_line_number, err_column, fmt, args);
+    self.printErrorLocation2(file.path, err_line_number, err_column, msg);
 
     const max_line = @max(err_line_number, next_line_number);
     const max_digits = std.math.log10_int(max_line | 1) + 1;
@@ -247,7 +246,31 @@ pub fn printSourceLine(
     self.print("\n", .{});
 }
 
-fn resolveColorFmt(comptime fmt: []const u8, comptime strip: bool) []const u8 {
+pub fn printSourceLine(
+    self: *Printer,
+    comptime fmt: []const u8,
+    args: anytype,
+    file: File,
+    token_: Token,
+    offset_token: bool,
+) void {
+    const istty = std.Io.File.stdout().isTty(self.io) catch unreachable;
+    var buf: [2048]u8 = undefined;
+    const message = if (istty)
+        std.fmt.bufPrint(&buf, resolveColorFmt(fmt, false), args) catch unreachable
+    else
+        std.fmt.bufPrint(&buf, resolveColorFmt(fmt, true), args) catch unreachable;
+
+    self.printSourceLine2(message, file, token_, offset_token);
+}
+
+pub fn printDiagnostics(self: *Printer, file: File, diagnostics: []const Diagnostic) void {
+    for (diagnostics) |diag| {
+        self.printSourceLine2(diag.message, file, diag.token, diag.offset);
+    }
+}
+
+pub fn resolveColorFmt(comptime fmt: []const u8, comptime strip: bool) []const u8 {
     @setEvalBranchQuota(10000);
     const espace_prefix = '\\';
     const open_char = '<';
@@ -379,7 +402,7 @@ pub fn printTokens(self: *const Printer, buffer: []const u8, tokens: Token.Token
 
 pub fn printAst(self: *const Printer, allocator: std.mem.Allocator, file: File) void {
     self.printColor("\n=== AST (<Yellow:{d}>) ===\n", .{file.ast.items.len});
-    var depth_time: std.ArrayList(u32) = .empty;
+    var depth_time: std.ArrayList(usize) = .empty;
     defer depth_time.deinit(allocator);
     for (file.ast.items) |node| {
         for (depth_time.items, 0..) |remaining, i| {

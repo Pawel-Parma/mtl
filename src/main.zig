@@ -5,13 +5,16 @@ const Printer = @import("printer.zig");
 const File = @import("file.zig");
 const Compiler = @import("compiler.zig");
 
-const Code = struct {
-    const Success: u8 = 0;
-    const OutOfMemory: u8 = 1;
-    const NoFilePathProvided: u8 = 2;
-    const ReadingFileFailed: u8 = 3;
-    const ParsingFailed: u8 = 4;
-    const SemanticAnalysisFailed: u8 = 5;
+const Code = enum(u8) {
+    Success = 0,
+    OutOfMemory,
+    ReadingFileFailed,
+    ParsingFailed,
+    SemanticAnalysisFailed,
+
+    fn value(self: *const Code) u8 {
+        return @backingInt(self.*);
+    }
 };
 
 pub fn main(init: std.process.Init) u8 {
@@ -20,46 +23,48 @@ pub fn main(init: std.process.Init) u8 {
 
     var buffer: [2048]u8 = undefined;
     var stdout_file_writer = std.Io.File.stdout().writer(io, &buffer);
-    const printer = Printer.init(io, &stdout_file_writer);
+    const printer = Printer.init(io, &stdout_file_writer.interface);
     defer printer.flush();
 
-    var args = Args.init(arena_allocator, printer, init.minimal.args) catch |err| {
+    var args = Args.init(arena_allocator, init.minimal.args) catch |err| {
         printer.printError("Failed to allocate program arguments: {any}\n", .{err});
-        return Code.OutOfMemory;
+        return Code.OutOfMemory.value();
     };
     defer args.deinit();
-    if (args.process()) {
-        return Code.Success;
+    switch (args.process()) {
+        .PrintVersion => {
+            printer.printColor(Args.version_text, .{});
+        },
+        .PrintHelp => {
+            printer.printColor(Args.help_text, .{});
+        },
+        .Compile => {
+            const file_path = args.getMainFilePath().?;
+
+            const file = File.init(io, std.Io.Dir.cwd(), arena_allocator, file_path) catch |err| {
+                printer.printError("Failed to read file: {any}\n", .{err});
+                return Code.ReadingFileFailed.value();
+            };
+
+            var compiler = Compiler.init(arena_allocator, printer, args, file);
+            compiler.compile() catch |err| switch (err) {
+                error.OutOfMemory => {
+                    printer.printError("Out of memory\n", .{});
+                    return Code.OutOfMemory.value();
+                },
+                error.ParsingFailed => {
+                    printer.printError("Parsing failed\n", .{});
+                    return Code.ParsingFailed.value();
+                },
+                error.SemanticAnalysisFailed => {
+                    printer.printError("Semantic analysis failed\n", .{});
+                    return Code.SemanticAnalysisFailed.value();
+                },
+            };
+        },
     }
 
-    const file_path = args.getMainFilePath() orelse {
-        printer.printError("Did not provide a file path\n", .{});
-        args.printUsage();
-        return Code.NoFilePathProvided;
-    };
-
-    const file = File.init(io, std.Io.Dir.cwd(), arena_allocator, file_path) catch |err| {
-        printer.printError("Failed to read file: {any}\n", .{err});
-        return Code.ReadingFileFailed;
-    };
-
-    var compiler = Compiler.init(arena_allocator, args, file, printer);
-    compiler.compile() catch |err| switch (err) {
-        error.OutOfMemory => {
-            printer.printError("Out of memort\n", .{});
-            return Code.OutOfMemory;
-        },
-        error.ParsingFailed => {
-            printer.printError("Parsing failed\n", .{});
-            return Code.ParsingFailed;
-        },
-        error.SemanticAnalysisFailed => {
-            printer.printError("Semantic analysis failed\n", .{});
-            return Code.SemanticAnalysisFailed;
-        },
-    };
-
-    return Code.Success;
+    return Code.Success.value();
 }
 
 test "force other tests" {
