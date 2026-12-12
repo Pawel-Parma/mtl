@@ -390,7 +390,19 @@ test "Bool Literal" {
     try testTokenize("false", &.{.BoolLiteral});
 }
 
+test "Identifiers" {
+    try testTokenize("aasdaj1", &.{.Identifier});
+    try testTokenize("somethin", &.{.Identifier});
+    try testTokenize("a1", &.{.Identifier});
+
+    try testTokenize("_", &.{.Underscore});
+    try testTokenize("_1", &.{.Identifier});
+    try testTokenize("_a", &.{.Identifier});
+    try testTokenize("__", &.{.Identifier});
+}
+
 test "Integer literals" {
+    @setEvalBranchQuota(300_000);
     const infos: []const struct { []const u8, []const u8 } = &.{
         .{ "0b", "01" },
         .{ "0o", "01234567" },
@@ -400,421 +412,98 @@ test "Integer literals" {
         .{ "0x", "0123456789ABCDEF" },
     };
     inline for (infos) |info| {
-        inline for (comptime casePermutations(info[0])) |prefix| {
-            inline for (comptime casePermutations(info[1])) |digits| {
-                //
+        inline for (comptime casePermutations(info[1])) |digits| {
+            inline for (comptime casePermutations(info[0])) |prefix| {
+                const reverse_digits = comptime blk: {
+                    @setEvalBranchQuota(15_000);
+                    var rev: []const u8 = "";
+                    var i = digits.len;
+                    while (i > 0) : (i -= 1) {
+                        rev = rev ++ .{digits[i - 1]};
+                    }
+                    break :blk rev;
+                };
+                const next_no_digit = comptime nextNoDigit(digits[digits.len - 1]).?;
+                const next_no_digit_kind: Token.Kind = if (next_no_digit[0] < '9') .IntegerLiteral else .Identifier;
+
+                // all
+                try testTokenize(prefix ++ digits, &.{.IntegerLiteral});
+                try testTokenize(prefix ++ reverse_digits, &.{.IntegerLiteral});
+
+                // single digit
                 inline for (digits) |digit| {
-                    errdefer std.debug.print("ERROR: number: {s}{c}\n", .{ prefix, digit });
-                    try testTokenize(prefix ++ .{digit}, &.{.IntegerLiteral});
+                    const number = prefix ++ .{digit};
+                    errdefer std.debug.print("ERROR: number: {s}\n", .{number});
+                    try testTokenize(number, &.{.IntegerLiteral});
                 }
-                //
+
+                // leading zeros
+                inline for (digits) |digit| {
+                    errdefer std.debug.print("ERROR: number: {s}\n", .{prefix ++ "[000|000_]" ++ .{digit}});
+                    try testTokenize(prefix ++ "000" ++ .{digit}, &.{.IntegerLiteral});
+                    try testTokenize(prefix ++ "000_" ++ .{digit}, &.{.IntegerLiteral});
+                }
+
+                // underscore
+                inline for (.{ 1, 2, 3, 4, 5, 13 }) |group_size| {
+                    errdefer std.debug.print("ERROR: digits: {s} | group_size: {}\n", .{ digits, group_size });
+                    try testTokenize(prefix ++ comptime joinWithUnderscore(digits, group_size), &.{.IntegerLiteral});
+                    try testTokenize(prefix ++ comptime joinWithUnderscore(reverse_digits, group_size), &.{.IntegerLiteral});
+                }
+
+                // wierd underscore
+                inline for (digits) |digit| {
+                    const number = prefix ++ .{digit};
+                    errdefer std.debug.print("ERROR: prefix: {s} | digit: {c} | next_digit: {s}\n", .{ prefix, digit, next_no_digit });
+                    if (prefix.len != 0) {
+                        try testTokenize(prefix ++ "_", &.{ .IntegerLiteral, .Identifier });
+                        try testTokenize(prefix ++ "_" ++ .{digit}, &.{ .IntegerLiteral, .Identifier });
+                    }
+                    try testTokenize(number ++ "_", &.{.IntegerLiteral});
+                    try testTokenize(number ++ "__", &.{.IntegerLiteral});
+                    try testTokenize(number ++ "__0", &.{.IntegerLiteral});
+                    try testTokenize(number ++ "_0_", &.{.IntegerLiteral});
+
+                    try testTokenize(number ++ next_no_digit, &.{ .IntegerLiteral, next_no_digit_kind });
+                    try testTokenize(number ++ next_no_digit ++ "0", &.{ .IntegerLiteral, next_no_digit_kind });
+                }
+
+                // suffixes
+                const suffixes: []const []const u8 = &.{
+                    "a",   "u",   "l",
+                    "z",   "ul",  "lu",
+                    "ull", "llu", "uz",
+                    "zu",
+                };
+                inline for (suffixes) |suffix| {
+                    inline for (comptime casePermutations(suffix)) |suffix_permutation| {
+                        inline for (digits) |digit| {
+                            errdefer std.debug.print("ERROR: prefix: {s} | digit: {c} | suffix_permutation: {s}\n", .{ prefix, digit, suffix_permutation });
+                            if ((suffix_permutation[0] == 'a' or suffix_permutation[0] == 'A') and prefix.len != 0) {
+                                switch (prefix[1]) {
+                                    'z', 'Z', 'x', 'X' => continue,
+                                    else => {},
+                                }
+                            }
+                            try testTokenize(prefix ++ .{digit} ++ suffix_permutation, &.{ .IntegerLiteral, .Identifier });
+                        }
+                    }
+                }
+
+                // no valid digits
+                if (prefix.len != 0) {
+                    comptime var prev_next_no_digit = next_no_digit;
+                    inline while (comptime nextNoDigit(prev_next_no_digit[0])) |no_digit| {
+                        errdefer std.debug.print("ERROR: prefix: {s} | nenondi: {s}\n", .{ prefix, no_digit });
+                        const kind = comptime Token.keywords.get(.{prefix[1]} ++ no_digit) orelse .Identifier;
+                        try testTokenize(prefix ++ no_digit, &.{ .IntegerLiteral, kind });
+                        prev_next_no_digit = no_digit;
+                    }
+                }
             }
         }
     }
 }
-
-// TODO: check ai, optimize and use bitmask only for isaplha and not all
-fn casePermutations(comptime str: []const u8) []const []const u8 {
-    comptime {
-        @setEvalBranchQuota(8_773);
-
-        var letters: usize = 0;
-        for (str) |c| {
-            if (std.ascii.isAlphabetic(c)) letters += 1;
-        }
-
-        var out: [1 << letters][]const u8 = undefined;
-        for (0..out.len) |mask| {
-            var buf = str[0..str.len].*;
-            var bit: usize = 0;
-            for (&buf) |*c| {
-                if (std.ascii.isAlphabetic(c.*)) {
-                    c.* = if ((mask >> @intCast(bit)) & 1 == 1)
-                        std.ascii.toUpper(c.*)
-                    else
-                        std.ascii.toLower(c.*);
-                    bit += 1;
-                }
-            }
-            const copy = buf;
-            out[mask] = &copy;
-        }
-
-        const res = out;
-        return &res;
-    }
-}
-
-// TODO: move all the normal base litrals into a simple for loop for repeted test cases
-// and for more a fuzzing solution
-//
-test "Integer Base 10 Literal" {
-    // 0+...+X
-    try testTokenize("1234567890", &.{.IntegerLiteral});
-    try testTokenize("0123456789", &.{.IntegerLiteral});
-
-    // leading zeros
-    try testTokenize("0001", &.{.IntegerLiteral});
-    // leading zeros and _
-    try testTokenize("000_1", &.{.IntegerLiteral});
-    // separated by _ every 3
-    try testTokenize("123_456_789_0", &.{.IntegerLiteral});
-    try testTokenize("0_123_456_789", &.{.IntegerLiteral});
-
-    // first 2nd digits
-    try testTokenize("0_1", &.{.IntegerLiteral});
-    // 0+_+...+_+X
-    try testTokenize("1_2_3_4_5_6_7_8_9_0", &.{.IntegerLiteral});
-    try testTokenize("0_1_2_3_4_5_6_7_8_9", &.{.IntegerLiteral});
-
-    // suffixes
-    try testTokenize("0a", &.{ .IntegerLiteral, .Identifier });
-    try testTokenize("9z", &.{ .IntegerLiteral, .Identifier });
-    try testTokenize("1u", &.{ .IntegerLiteral, .Identifier });
-    try testTokenize("2U", &.{ .IntegerLiteral, .Identifier });
-    try testTokenize("3l", &.{ .IntegerLiteral, .Identifier });
-    try testTokenize("4L", &.{ .IntegerLiteral, .Identifier });
-    try testTokenize("5ul", &.{ .IntegerLiteral, .Identifier });
-    try testTokenize("6lu", &.{ .IntegerLiteral, .Identifier });
-    try testTokenize("7UL", &.{ .IntegerLiteral, .Identifier });
-    try testTokenize("8LU", &.{ .IntegerLiteral, .Identifier });
-    try testTokenize("9ull", &.{ .IntegerLiteral, .Identifier });
-    try testTokenize("10llu", &.{ .IntegerLiteral, .Identifier });
-    try testTokenize("11ULL", &.{ .IntegerLiteral, .Identifier });
-    try testTokenize("12LLU", &.{ .IntegerLiteral, .Identifier });
-    try testTokenize("13z", &.{ .IntegerLiteral, .Identifier });
-    try testTokenize("14Z", &.{ .IntegerLiteral, .Identifier });
-    try testTokenize("15uz", &.{ .IntegerLiteral, .Identifier });
-    try testTokenize("16zu", &.{ .IntegerLiteral, .Identifier });
-    try testTokenize("17UZ", &.{ .IntegerLiteral, .Identifier });
-    try testTokenize("18ZU", &.{ .IntegerLiteral, .Identifier });
-
-    // wierd underscore
-    try testTokenize("0_", &.{.IntegerLiteral});
-    try testTokenize("1_", &.{.IntegerLiteral});
-    try testTokenize("0_0_", &.{.IntegerLiteral});
-    try testTokenize("0__0", &.{.IntegerLiteral});
-    try testTokenize("0_0a", &.{ .IntegerLiteral, .Identifier });
-    try testTokenize("0_0_l", &.{ .IntegerLiteral, .Identifier });
-    try testTokenize("0_0_z_00", &.{ .IntegerLiteral, .Identifier });
-
-    // big nums
-    try testTokenize("11231232941232456190123023487", &.{.IntegerLiteral});
-    try testTokenize("1212331284376", &.{.IntegerLiteral});
-
-    try testTokenize("0d0", &.{.IntegerLiteral});
-    try testTokenize("0d1", &.{.IntegerLiteral});
-    try testTokenize("0d2", &.{.IntegerLiteral});
-    try testTokenize("0d3", &.{.IntegerLiteral});
-    try testTokenize("0d4", &.{.IntegerLiteral});
-    try testTokenize("0d5", &.{.IntegerLiteral});
-    try testTokenize("0d6", &.{.IntegerLiteral});
-    try testTokenize("0d7", &.{.IntegerLiteral});
-    try testTokenize("0d8", &.{.IntegerLiteral});
-    try testTokenize("0d9", &.{.IntegerLiteral});
-    try testTokenize("0d1234567890", &.{.IntegerLiteral});
-    try testTokenize("0d0123456789", &.{.IntegerLiteral});
-    try testTokenize("0D0", &.{.IntegerLiteral});
-    try testTokenize("0D1", &.{.IntegerLiteral});
-    try testTokenize("0D2", &.{.IntegerLiteral});
-    try testTokenize("0D3", &.{.IntegerLiteral});
-    try testTokenize("0D4", &.{.IntegerLiteral});
-    try testTokenize("0D5", &.{.IntegerLiteral});
-    try testTokenize("0D6", &.{.IntegerLiteral});
-    try testTokenize("0D7", &.{.IntegerLiteral});
-    try testTokenize("0D8", &.{.IntegerLiteral});
-    try testTokenize("0D9", &.{.IntegerLiteral});
-    try testTokenize("0D1234567890", &.{.IntegerLiteral});
-    try testTokenize("0D0123456789", &.{.IntegerLiteral});
-
-    try testTokenize("0d0001", &.{.IntegerLiteral});
-    try testTokenize("0d000_1", &.{.IntegerLiteral});
-    try testTokenize("0d123_456_789_0", &.{.IntegerLiteral});
-    try testTokenize("0d0_123_456_789", &.{.IntegerLiteral});
-    try testTokenize("0d0_1", &.{.IntegerLiteral});
-    try testTokenize("0d1_2_3_4_5_6_7_8_9_0", &.{.IntegerLiteral});
-    try testTokenize("0d0_1_2_3_4_5_6_7_8_9", &.{.IntegerLiteral});
-    try testTokenize("0D0001", &.{.IntegerLiteral});
-    try testTokenize("0D000_1", &.{.IntegerLiteral});
-    try testTokenize("0D123_456_789_0", &.{.IntegerLiteral});
-    try testTokenize("0D0_123_456_789", &.{.IntegerLiteral});
-    try testTokenize("0D0_1", &.{.IntegerLiteral});
-    try testTokenize("0D1_2_3_4_5_6_7_8_9_0", &.{.IntegerLiteral});
-    try testTokenize("0D0_1_2_3_4_5_6_7_8_9", &.{.IntegerLiteral});
-
-    try testTokenize("0D0a", &.{ .IntegerLiteral, .Identifier });
-    try testTokenize("0D9z", &.{ .IntegerLiteral, .Identifier });
-    try testTokenize("0D1u", &.{ .IntegerLiteral, .Identifier });
-    try testTokenize("0D2U", &.{ .IntegerLiteral, .Identifier });
-    try testTokenize("0D3l", &.{ .IntegerLiteral, .Identifier });
-    try testTokenize("0D4L", &.{ .IntegerLiteral, .Identifier });
-    try testTokenize("0D5ul", &.{ .IntegerLiteral, .Identifier });
-    try testTokenize("0D6lu", &.{ .IntegerLiteral, .Identifier });
-    try testTokenize("0D7UL", &.{ .IntegerLiteral, .Identifier });
-    try testTokenize("0D8LU", &.{ .IntegerLiteral, .Identifier });
-    try testTokenize("0D9ull", &.{ .IntegerLiteral, .Identifier });
-    try testTokenize("0D10llu", &.{ .IntegerLiteral, .Identifier });
-    try testTokenize("0D11ULL", &.{ .IntegerLiteral, .Identifier });
-    try testTokenize("0D12LLU", &.{ .IntegerLiteral, .Identifier });
-    try testTokenize("0D13z", &.{ .IntegerLiteral, .Identifier });
-    try testTokenize("0D14Z", &.{ .IntegerLiteral, .Identifier });
-    try testTokenize("0D15uz", &.{ .IntegerLiteral, .Identifier });
-    try testTokenize("0D16zu", &.{ .IntegerLiteral, .Identifier });
-    try testTokenize("0D17UZ", &.{ .IntegerLiteral, .Identifier });
-    try testTokenize("0D18ZU", &.{ .IntegerLiteral, .Identifier });
-
-    try testTokenize("0D0_", &.{.IntegerLiteral});
-    try testTokenize("0D1_", &.{.IntegerLiteral});
-    try testTokenize("0D0_0_", &.{.IntegerLiteral});
-    try testTokenize("0D0__0", &.{.IntegerLiteral});
-    try testTokenize("0D0_0a", &.{ .IntegerLiteral, .Identifier });
-    try testTokenize("0D0_0_l", &.{ .IntegerLiteral, .Identifier });
-    try testTokenize("0D0_0_z_00", &.{ .IntegerLiteral, .Identifier });
-
-    try testTokenize("0D11231232941232456190123023487", &.{.IntegerLiteral});
-    try testTokenize("0D1212331284376", &.{.IntegerLiteral});
-}
-
-test "Integer Base 2 Literal" {
-    try testTokenize("0b01", &.{.IntegerLiteral});
-    try testTokenize("0b10", &.{.IntegerLiteral});
-
-    try testTokenize("0b2", &.{ .IntegerLiteral, .Identifier });
-    try testTokenize("0b02", &.{ .IntegerLiteral, .IntegerLiteral });
-    try testTokenize("0b12", &.{ .IntegerLiteral, .IntegerLiteral });
-    try testTokenize("0b3", &.{ .IntegerLiteral, .Identifier });
-    try testTokenize("0b4", &.{ .IntegerLiteral, .Identifier });
-    try testTokenize("0b5", &.{ .IntegerLiteral, .Identifier });
-    try testTokenize("0b6", &.{ .IntegerLiteral, .Identifier });
-    try testTokenize("0b7", &.{ .IntegerLiteral, .Identifier });
-    try testTokenize("0b8", &.{ .IntegerLiteral, .Identifier });
-    try testTokenize("0b9", &.{ .IntegerLiteral, .Identifier });
-    try testTokenize("0B2", &.{ .IntegerLiteral, .Identifier });
-    try testTokenize("0B02", &.{ .IntegerLiteral, .IntegerLiteral });
-    try testTokenize("0B12", &.{ .IntegerLiteral, .IntegerLiteral });
-    try testTokenize("0B3", &.{ .IntegerLiteral, .Identifier });
-    try testTokenize("0B4", &.{ .IntegerLiteral, .Identifier });
-    try testTokenize("0B5", &.{ .IntegerLiteral, .Identifier });
-    try testTokenize("0B6", &.{ .IntegerLiteral, .Identifier });
-    try testTokenize("0B7", &.{ .IntegerLiteral, .Identifier });
-    try testTokenize("0B8", &.{ .IntegerLiteral, .Identifier });
-    try testTokenize("0B9", &.{ .IntegerLiteral, .Identifier });
-
-    try testTokenize("0101001010100", &.{.IntegerLiteral});
-    try testTokenize("0101001010100_100101", &.{.IntegerLiteral});
-    try testTokenize("0101001010100_100101_101010", &.{.IntegerLiteral});
-    try testTokenize("0101001010100_100101_101010_10100", &.{.IntegerLiteral});
-    try testTokenize("0101001010100_100101_101010_10100_01010100101010", &.{.IntegerLiteral});
-
-    try testTokenize("0b0_0", &.{.IntegerLiteral});
-    try testTokenize("0b0000_0000", &.{.IntegerLiteral});
-    try testTokenize("0b1111_1111", &.{.IntegerLiteral});
-    try testTokenize("0b10_10_10_10", &.{.IntegerLiteral});
-    try testTokenize("0b0_1_0_1_0_1_0_1", &.{.IntegerLiteral});
-
-    try testTokenize("0b_", &.{ .IntegerLiteral, .Identifier });
-    try testTokenize("0b_1", &.{ .IntegerLiteral, .Identifier });
-    try testTokenize("0b1_", &.{.IntegerLiteral});
-    try testTokenize("0b1__0", &.{.IntegerLiteral});
-    try testTokenize("0b1_0_", &.{.IntegerLiteral});
-    try testTokenize("0b1e", &.{ .IntegerLiteral, .Identifier });
-    try testTokenize("0b1p", &.{ .IntegerLiteral, .Identifier });
-    try testTokenize("0b1e0", &.{ .IntegerLiteral, .Identifier });
-    try testTokenize("0b1p0", &.{ .IntegerLiteral, .Identifier });
-}
-
-test "Integer Base 8 Literal" {
-    try testTokenize("0o0", &.{.IntegerLiteral});
-    try testTokenize("0o1", &.{.IntegerLiteral});
-    try testTokenize("0o2", &.{.IntegerLiteral});
-    try testTokenize("0o3", &.{.IntegerLiteral});
-    try testTokenize("0o4", &.{.IntegerLiteral});
-    try testTokenize("0o5", &.{.IntegerLiteral});
-    try testTokenize("0o6", &.{.IntegerLiteral});
-    try testTokenize("0o7", &.{.IntegerLiteral});
-    try testTokenize("0o01234567", &.{.IntegerLiteral});
-    try testTokenize("0o76543210", &.{.IntegerLiteral});
-    try testTokenize("0O0", &.{.IntegerLiteral});
-    try testTokenize("0O1", &.{.IntegerLiteral});
-    try testTokenize("0O2", &.{.IntegerLiteral});
-    try testTokenize("0O3", &.{.IntegerLiteral});
-    try testTokenize("0O4", &.{.IntegerLiteral});
-    try testTokenize("0O5", &.{.IntegerLiteral});
-    try testTokenize("0O6", &.{.IntegerLiteral});
-    try testTokenize("0O7", &.{.IntegerLiteral});
-    try testTokenize("0O01234567", &.{.IntegerLiteral});
-    try testTokenize("0O76543210", &.{.IntegerLiteral});
-
-    try testTokenize("0o8", &.{ .IntegerLiteral, .Identifier });
-    try testTokenize("0o08", &.{ .IntegerLiteral, .IntegerLiteral });
-    try testTokenize("0o18", &.{ .IntegerLiteral, .IntegerLiteral });
-    try testTokenize("0o9", &.{ .IntegerLiteral, .Identifier });
-    try testTokenize("0oa", &.{ .IntegerLiteral, .Identifier });
-    try testTokenize("0ob", &.{ .IntegerLiteral, .Identifier });
-    try testTokenize("0oc", &.{ .IntegerLiteral, .Identifier });
-    try testTokenize("0od", &.{ .IntegerLiteral, .Identifier });
-    try testTokenize("0oe", &.{ .IntegerLiteral, .Identifier });
-    try testTokenize("0of", &.{ .IntegerLiteral, .Identifier });
-    try testTokenize("0oA", &.{ .IntegerLiteral, .Identifier });
-    try testTokenize("0oB", &.{ .IntegerLiteral, .Identifier });
-    try testTokenize("0oC", &.{ .IntegerLiteral, .Identifier });
-    try testTokenize("0oD", &.{ .IntegerLiteral, .Identifier });
-    try testTokenize("0oE", &.{ .IntegerLiteral, .Identifier });
-    try testTokenize("0oF", &.{ .IntegerLiteral, .Identifier });
-    try testTokenize("0O8", &.{ .IntegerLiteral, .Identifier });
-    try testTokenize("0O08", &.{ .IntegerLiteral, .IntegerLiteral });
-    try testTokenize("0O18", &.{ .IntegerLiteral, .IntegerLiteral });
-    try testTokenize("0O9", &.{ .IntegerLiteral, .Identifier });
-    try testTokenize("0Oa", &.{ .IntegerLiteral, .Identifier });
-    try testTokenize("0Ob", &.{ .IntegerLiteral, .Identifier });
-    try testTokenize("0Oc", &.{ .IntegerLiteral, .Identifier });
-    try testTokenize("0Od", &.{ .IntegerLiteral, .Identifier });
-    try testTokenize("0Oe", &.{ .IntegerLiteral, .Identifier });
-    try testTokenize("0Of", &.{ .IntegerLiteral, .Identifier });
-    try testTokenize("0OA", &.{ .IntegerLiteral, .Identifier });
-    try testTokenize("0OB", &.{ .IntegerLiteral, .Identifier });
-    try testTokenize("0OC", &.{ .IntegerLiteral, .Identifier });
-    try testTokenize("0OD", &.{ .IntegerLiteral, .Identifier });
-    try testTokenize("0OE", &.{ .IntegerLiteral, .Identifier });
-    try testTokenize("0OF", &.{ .IntegerLiteral, .Identifier });
-
-    try testTokenize("0o6712306703127", &.{.IntegerLiteral});
-    try testTokenize("0o6712306703127_524365", &.{.IntegerLiteral});
-    try testTokenize("0o6712306703127_524365_341275", &.{.IntegerLiteral});
-    try testTokenize("0o6712306703127_524365_341275_63125", &.{.IntegerLiteral});
-    try testTokenize("0o6712306703127_524365_341275_63125_61273670234763", &.{.IntegerLiteral});
-    try testTokenize("0o6712306703127_524365_341275_63125_61273670234763_4526743523612574", &.{.IntegerLiteral});
-    try testTokenize("0o6712306703127_524365_341275_63125_61273670234763_4526743523612574_6", &.{.IntegerLiteral});
-    try testTokenize("0o6712306703127_524365_341275_63125_61273670234763_4526743523612574_6_2", &.{.IntegerLiteral});
-
-    try testTokenize("0o0_0", &.{.IntegerLiteral});
-    try testTokenize("0o0123_4567", &.{.IntegerLiteral});
-    try testTokenize("0o01_23_45_67", &.{.IntegerLiteral});
-    try testTokenize("0o0_1_2_3_4_5_6_7", &.{.IntegerLiteral});
-
-    try testTokenize("0o_", &.{ .IntegerLiteral, .Identifier });
-    try testTokenize("0o_7", &.{ .IntegerLiteral, .Identifier });
-    try testTokenize("0o7_", &.{.IntegerLiteral});
-    try testTokenize("0o7__0", &.{.IntegerLiteral});
-    try testTokenize("0o7_0_", &.{.IntegerLiteral});
-    try testTokenize("0o7e", &.{ .IntegerLiteral, .Identifier });
-    try testTokenize("0o7p", &.{ .IntegerLiteral, .Identifier });
-    try testTokenize("0o7e0", &.{ .IntegerLiteral, .Identifier });
-    try testTokenize("0o7p0", &.{ .IntegerLiteral, .Identifier });
-}
-
-test "Integer Base 12 Literal" {}
-
-test "Integer Base 16 Literal" {
-    try testTokenize("0x0", &.{.IntegerLiteral});
-    try testTokenize("0x1", &.{.IntegerLiteral});
-    try testTokenize("0x2", &.{.IntegerLiteral});
-    try testTokenize("0x3", &.{.IntegerLiteral});
-    try testTokenize("0x4", &.{.IntegerLiteral});
-    try testTokenize("0x5", &.{.IntegerLiteral});
-    try testTokenize("0x6", &.{.IntegerLiteral});
-    try testTokenize("0x7", &.{.IntegerLiteral});
-    try testTokenize("0x8", &.{.IntegerLiteral});
-    try testTokenize("0x9", &.{.IntegerLiteral});
-    try testTokenize("0xa", &.{.IntegerLiteral});
-    try testTokenize("0xb", &.{.IntegerLiteral});
-    try testTokenize("0xc", &.{.IntegerLiteral});
-    try testTokenize("0xd", &.{.IntegerLiteral});
-    try testTokenize("0xe", &.{.IntegerLiteral});
-    try testTokenize("0xf", &.{.IntegerLiteral});
-    try testTokenize("0xA", &.{.IntegerLiteral});
-    try testTokenize("0xB", &.{.IntegerLiteral});
-    try testTokenize("0xC", &.{.IntegerLiteral});
-    try testTokenize("0xD", &.{.IntegerLiteral});
-    try testTokenize("0xE", &.{.IntegerLiteral});
-    try testTokenize("0xF", &.{.IntegerLiteral});
-    try testTokenize("0x0123456789ABCDEF", &.{.IntegerLiteral});
-    try testTokenize("0xFEDCAB8976543210", &.{.IntegerLiteral});
-    try testTokenize("0X0", &.{.IntegerLiteral});
-    try testTokenize("0X1", &.{.IntegerLiteral});
-    try testTokenize("0X2", &.{.IntegerLiteral});
-    try testTokenize("0X3", &.{.IntegerLiteral});
-    try testTokenize("0X4", &.{.IntegerLiteral});
-    try testTokenize("0X5", &.{.IntegerLiteral});
-    try testTokenize("0X6", &.{.IntegerLiteral});
-    try testTokenize("0X7", &.{.IntegerLiteral});
-    try testTokenize("0X8", &.{.IntegerLiteral});
-    try testTokenize("0X9", &.{.IntegerLiteral});
-    try testTokenize("0Xa", &.{.IntegerLiteral});
-    try testTokenize("0Xb", &.{.IntegerLiteral});
-    try testTokenize("0Xc", &.{.IntegerLiteral});
-    try testTokenize("0Xd", &.{.IntegerLiteral});
-    try testTokenize("0Xe", &.{.IntegerLiteral});
-    try testTokenize("0Xf", &.{.IntegerLiteral});
-    try testTokenize("0XA", &.{.IntegerLiteral});
-    try testTokenize("0XB", &.{.IntegerLiteral});
-    try testTokenize("0XC", &.{.IntegerLiteral});
-    try testTokenize("0XD", &.{.IntegerLiteral});
-    try testTokenize("0XE", &.{.IntegerLiteral});
-    try testTokenize("0XF", &.{.IntegerLiteral});
-    try testTokenize("0X0123456789ABCDEF", &.{.IntegerLiteral});
-    try testTokenize("0XFEDCAB8976543210", &.{.IntegerLiteral});
-
-    try testTokenize("0xg", &.{ .IntegerLiteral, .Identifier });
-    try testTokenize("0x0g", &.{ .IntegerLiteral, .Identifier });
-    try testTokenize("0x1g", &.{ .IntegerLiteral, .Identifier });
-    try testTokenize("0xh", &.{ .IntegerLiteral, .Identifier });
-    try testTokenize("0xi", &.{ .IntegerLiteral, .Identifier });
-    try testTokenize("0xj", &.{ .IntegerLiteral, .Identifier });
-    try testTokenize("0xk", &.{ .IntegerLiteral, .Identifier });
-    try testTokenize("0xl", &.{ .IntegerLiteral, .Identifier });
-    try testTokenize("0xm", &.{ .IntegerLiteral, .Identifier });
-    try testTokenize("0xn", &.{ .IntegerLiteral, .Identifier });
-    try testTokenize("0xG", &.{ .IntegerLiteral, .Identifier });
-    try testTokenize("0xI", &.{ .IntegerLiteral, .Identifier });
-    try testTokenize("0xJ", &.{ .IntegerLiteral, .Identifier });
-    try testTokenize("0xK", &.{ .IntegerLiteral, .Identifier });
-    try testTokenize("0xL", &.{ .IntegerLiteral, .Identifier });
-    try testTokenize("0xM", &.{ .IntegerLiteral, .Identifier });
-    try testTokenize("0xN", &.{ .IntegerLiteral, .Identifier });
-    try testTokenize("0Xg", &.{ .IntegerLiteral, .Identifier });
-    try testTokenize("0X0g", &.{ .IntegerLiteral, .Identifier });
-    try testTokenize("0X1g", &.{ .IntegerLiteral, .Identifier });
-    try testTokenize("0Xh", &.{ .IntegerLiteral, .Identifier });
-    try testTokenize("0Xi", &.{ .IntegerLiteral, .Identifier });
-    try testTokenize("0Xj", &.{ .IntegerLiteral, .Identifier });
-    try testTokenize("0Xk", &.{ .IntegerLiteral, .Identifier });
-    try testTokenize("0Xl", &.{ .IntegerLiteral, .Identifier });
-    try testTokenize("0Xm", &.{ .IntegerLiteral, .Identifier });
-    try testTokenize("0Xn", &.{ .IntegerLiteral, .Identifier });
-    try testTokenize("0XG", &.{ .IntegerLiteral, .Identifier });
-    try testTokenize("0XI", &.{ .IntegerLiteral, .Identifier });
-    try testTokenize("0XJ", &.{ .IntegerLiteral, .Identifier });
-    try testTokenize("0XK", &.{ .IntegerLiteral, .Identifier });
-    try testTokenize("0XL", &.{ .IntegerLiteral, .Identifier });
-    try testTokenize("0XM", &.{ .IntegerLiteral, .Identifier });
-    try testTokenize("0XN", &.{ .IntegerLiteral, .Identifier });
-
-    try testTokenize("0x1280945384359", &.{.IntegerLiteral});
-    try testTokenize("0x1280945384359_0430Aa", &.{.IntegerLiteral});
-    try testTokenize("0x1280945384359_0430Aa_DABCde", &.{.IntegerLiteral});
-    try testTokenize("0x1280945384359_0430Aa_DABCde_faBd", &.{.IntegerLiteral});
-    try testTokenize("0x1280945384359_0430Aa_DABCde_faBd_CefBACDee123", &.{.IntegerLiteral});
-    try testTokenize("0x1280945384359_0430Aa_DABCde_faBd_CefBACDee123_2abcfe90148A0a9", &.{.IntegerLiteral});
-    try testTokenize("0x1280945384359_0430Aa_DABCde_faBd_CefBACDee123_2abcfe90148A0a9_7", &.{.IntegerLiteral});
-    try testTokenize("0x1280945384359_0430Aa_DABCde_faBd_CefBACDee123_2abcfe90148A0a9_7_8", &.{.IntegerLiteral});
-
-    try testTokenize("0x0_0", &.{.IntegerLiteral});
-    try testTokenize("0x0123_4567_89AB_CDFE", &.{.IntegerLiteral});
-    try testTokenize("0x01_23_45_67_89_AB_CD_FE", &.{.IntegerLiteral});
-    try testTokenize("0x0_1_2_3_4_5_6_7_8_9_A_B_C_D_F_E", &.{.IntegerLiteral});
-
-    try testTokenize("0x_", &.{ .IntegerLiteral, .Identifier });
-    try testTokenize("0x_f", &.{ .IntegerLiteral, .Identifier });
-    try testTokenize("0xf_", &.{.IntegerLiteral});
-    try testTokenize("0xf__0", &.{.IntegerLiteral});
-    try testTokenize("0xf_0_", &.{.IntegerLiteral});
-    try testTokenize("0xfg", &.{ .IntegerLiteral, .Identifier });
-    try testTokenize("0xfp", &.{ .IntegerLiteral, .Identifier });
-    try testTokenize("0xfg0", &.{ .IntegerLiteral, .Identifier });
-    try testTokenize("0xfp0", &.{ .IntegerLiteral, .Identifier });
-}
-
 test "Float Base 10 Literal" {
     try testTokenize("0.9", &.{.FloatLiteral});
     try testTokenize("1.8", &.{.FloatLiteral});
@@ -1016,6 +705,60 @@ fn testTokenize(buffer: []const u8, expected_kinds: []const Token.Kind) !void {
             },
         }
     }
+}
+
+// TODO: check ai, optimize and use bitmask only for isaplha and not all
+fn casePermutations(comptime str: []const u8) []const []const u8 {
+    comptime {
+        @setEvalBranchQuota(8_773);
+
+        var letters: usize = 0;
+        for (str) |c| {
+            if (std.ascii.isAlphabetic(c)) letters += 1;
+        }
+
+        var out: [1 << letters][]const u8 = undefined;
+        for (0..out.len) |mask| {
+            var buf = str[0..str.len].*;
+            var bit: usize = 0;
+            for (&buf) |*c| {
+                if (std.ascii.isAlphabetic(c.*)) {
+                    c.* = if ((mask >> @intCast(bit)) & 1 == 1)
+                        std.ascii.toUpper(c.*)
+                    else
+                        std.ascii.toLower(c.*);
+                    bit += 1;
+                }
+            }
+            const copy = buf;
+            out[mask] = &copy;
+        }
+
+        const res = out;
+        return &res;
+    }
+}
+
+fn joinWithUnderscore(comptime str: []const u8, comptime group_size: usize) []const u8 {
+    comptime {
+        @setEvalBranchQuota(15_000);
+        var out: []const u8 = "";
+        for (str, 0..) |c, i| {
+            if (i > 0 and i % group_size == 0) {
+                out = out ++ "_";
+            }
+            out = out ++ .{c};
+        }
+        return out;
+    }
+}
+
+fn nextNoDigit(comptime digit: u8) ?[]const u8 {
+    return switch (digit) {
+        '9' => "a",
+        'z', 'Z' => null,
+        else => &.{digit + 1},
+    };
 }
 
 // TODO: check fuzz tests
