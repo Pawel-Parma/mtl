@@ -77,11 +77,34 @@ fn advanceOsNewlineGetIndex(self: *Tokenizer) usize {
     return self.index - to_advance;
 }
 
-inline fn advanceDigits(self: *Tokenizer, comptime isDigit: fn (u8) callconv(.@"inline") bool) void {
-    std.debug.assert(isDigit(self.peek()) or self.peek() == '_');
-    while (isDigit(self.peek()) or self.peek() == '_') {
-        self.advance();
+/// May advance the tokenizer past a run of digits where between digits there may be a run of '_'
+/// eg.: 1234___5___6789
+inline fn advanceDigits(self: *Tokenizer, isDigit: *const fn (u8) callconv(.@"inline") bool) void {
+    std.debug.assert(isDigit(self.peek()));
+    var index: usize = 0;
+    while (isDigit(self.peekAt(index))) {
+        self.index += index + 1; // consumes the previous run of '_' and current digit
+        index = 0;
+        while (self.peekAt(index) == '_') : (index += 1) {}
     }
+}
+
+fn advanceNumberExponent(self: *Tokenizer) enum { None, Integer, Float } {
+    std.debug.assert(self.peek() == 'e' or self.peek() == 'E' or self.peek() == 'p' or self.peek() == 'P');
+    const exponent_start = self.advanceGetIndex();
+
+    const has_minus = self.peek() == '-';
+    const has_plus = self.peek() == '+';
+    if (has_minus or has_plus) self.advance();
+
+    if (isDecimalDigit(self.peek())) {
+        self.advanceDigits(isDecimalDigit);
+        if (has_minus) return .Float;
+        return .Integer;
+    }
+
+    self.index = exponent_start;
+    return .None;
 }
 
 inline fn peekAt(self: *const Tokenizer, offset: usize) u8 {
@@ -231,67 +254,56 @@ fn identifierToken(self: *Tokenizer) Token {
     return .{ .kind = kind, .start = start, .end = self.index };
 }
 
-fn consumeNumber(self: *Tokenizer, comptime isDigit: fn (u8) callconv(.@"inline") bool) Token {
+// TODO: move into one function
+// TODO: Add tests
+// What I want to have                            | implemented       | test
+// -----------------------------------------------|-------------------|-----------------------
+// binary, binary float, noexp float              | yes, yes, yes     | yes, no, no
+// octal                                          | yes,              | yes
+// decimal                                        | yes               | yes
+// duodecimal                                     | yes               | yes
+// hexadecimal, hexadecimal float, noexp float    | yes, yes, yes     | yes, no, no
+// integer, integer scientific                    | yes, yes          | yes, yes
+// float, float scientific                        | yes, yes          | yes, yes
+fn consumeBasePrefixedNumber(self: *Tokenizer, comptime isDigit: fn (u8) callconv(.@"inline") bool, allow_float: bool) Token {
     const start = self.advanceGetIndex();
 
-    var has_digit = false;
-    // 0 is bBoOdDzZxX
-    var idx: usize = 1;
-    while (self.peekAt(idx) != 0) {
-        if (isDigit(self.peekAt(idx))) {
-            has_digit = true;
-            break;
-        } else if (self.peekAt(idx) == '_') {
-            idx += 1;
-        } else {
-            break;
-        }
-    }
+    var index: usize = 1;
+    while (self.peekAt(index) == '_') : (index += 1) {}
 
-    // move into number litreal
     var kind: Token.Kind = .IntegerLiteral;
-    if (has_digit) {
-        self.advance(); // consume bBoOdDzZxX
+    if (isDigit(self.peekAt(index))) {
+        self.index += index; // consume one of [bBoOdDzZxX] and leading '_'
         self.advanceDigits(isDigit);
-        switch (self.peek()) {
-            'i' => {
+
+        if (allow_float) {
+            if (self.peek() == '.' and isDigit(self.peekNext())) {
                 self.advance();
-                kind = .ComplexIntegerLiteral;
-            },
-            'j', 'k' => {
-                self.advance();
-                kind = .QuaternionIntegerLiteral;
-            },
-            else => {},
+                self.advanceDigits(isDigit);
+                kind = .FloatLiteral;
+            }
+
+            if (self.peek() == 'p' or self.peek() == 'P') {
+                kind = switch (self.advanceNumberExponent()) {
+                    .None => kind,
+                    else => .FloatLiteral,
+                };
+            }
         }
     }
 
     return .{ .kind = kind, .start = start, .end = self.index };
 }
 
-// TODO: modularize more, add hex floating
-// What I want to have                    | implemented  | test
-// ---------------------------------------|--------------|-----------------------
-// binary, binary float                   | yes, no      | yes, no
-// octal                                  | yes          | yes
-// decimal                                | yes          | yes
-// duodecimal                             | yes          | yes
-// hexadecimal, hexadecimal float         | yes, no      | yes, no
-// integer, integer scientific            | yes, yes     | yes, yes
-// float, float scientific                | yes, yes     | yes, yes
-// complex, quaterion                     | yes, yes     | mostly, mostly  (binary hex float left)
 fn numberLiteralToken(self: *Tokenizer) Token {
     std.debug.assert(isDecimalDigit(self.peek()));
     if (self.peek() == '0') {
-        // TODO: support ijk
         switch (self.peekNext()) {
-            // TODO: support float
-            'b', 'B' => return self.consumeNumber(isBinaryDigit),
-            'o', 'O' => return self.consumeNumber(isOctalDigit),
-            'd', 'D' => return self.consumeNumber(isDecimalDigit),
-            'z', 'Z' => return self.consumeNumber(isDuodecimalDigit),
-            // TODO: support float
-            'x', 'X' => return self.consumeNumber(isHexadecimalDigit),
+            'b', 'B' => return self.consumeBasePrefixedNumber(isBinaryDigit, true),
+            'o', 'O' => return self.consumeBasePrefixedNumber(isOctalDigit, false),
+            'd', 'D' => return self.consumeBasePrefixedNumber(isDecimalDigit, false),
+            'z', 'Z' => return self.consumeBasePrefixedNumber(isDuodecimalDigit, false),
+            'x', 'X' => return self.consumeBasePrefixedNumber(isHexadecimalDigit, true),
             else => {},
         }
     }
@@ -303,50 +315,18 @@ fn numberLiteralToken(self: *Tokenizer) Token {
     self.advanceDigits(isDecimalDigit);
 
     // digits[.digits]
-    // TODO: and (isdecdifitchar or == '_') ?
     if (self.peek() == '.' and isDecimalDigit(self.peekNext())) {
-        self.advance(); // consume '.'
+        self.advance();
         self.advanceDigits(isDecimalDigit);
         kind = .FloatLiteral;
     }
 
     // digits[.digits][eE[-]digits]
     if (self.peek() == 'e' or self.peek() == 'E') {
-        const exp_start = self.index;
-        self.advance();
-
-        // TODO: support +
-        const has_minus = self.peek() == '-';
-        const has_plus = self.peek() == '+';
-        if (has_minus or has_plus) self.advance();
-
-        if (isDecimalDigit(self.peek())) {
-            self.advanceDigits(isDecimalDigit);
-            if (has_minus) kind = .FloatLiteral;
-        } else {
-            self.index = exp_start;
-        }
-    }
-
-    // digits[.digits][eE[-]digits][ijk]
-    switch (self.peek()) {
-        'i' => {
-            self.advance();
-            kind = switch (kind) {
-                .IntegerLiteral => .ComplexIntegerLiteral,
-                .FloatLiteral => .ComplexFloatLiteral,
-                else => unreachable,
-            };
-        },
-        'j', 'k' => {
-            self.advance();
-            kind = switch (kind) {
-                .IntegerLiteral => .QuaternionIntegerLiteral,
-                .FloatLiteral => .QuaternionFloatLiteral,
-                else => unreachable,
-            };
-        },
-        else => {},
+        kind = switch (self.advanceNumberExponent()) {
+            .Float => .FloatLiteral,
+            else => kind,
+        };
     }
 
     return .{ .kind = kind, .start = start, .end = self.index };
@@ -436,17 +416,14 @@ test "Identifiers" {
     try testTokenize("__", &.{.Identifier});
 }
 
-test "[Complex|Quaternion](Integer base 2, 8, 10, 12, 16) Literals" {
-    if (true) {
-        return;
-    }
+test "Integer base 2, 8, 10, 12, 16 Literals" {
     @setEvalBranchQuota(10_000);
     const H = struct {
         var fmt_buf: [128]u8 = undefined;
         var rev_buf: [64]u8 = undefined;
         var sep_buf: [64]u8 = undefined;
 
-        // TODO: check ai, optimize and use bitmask only for isaplha and not all
+        // TODO: check ai
         fn casePermutations(comptime str: []const u8) []const []const u8 {
             comptime {
                 var letters: usize = 0;
@@ -542,13 +519,6 @@ test "[Complex|Quaternion](Integer base 2, 8, 10, 12, 16) Literals" {
         break :blk res;
     };
 
-    const kind_variants: []const struct { []const u8, Token.Kind } = &.{
-        .{ "", .IntegerLiteral },
-        .{ "i", .ComplexIntegerLiteral },
-        .{ "j", .QuaternionIntegerLiteral },
-        .{ "k", .QuaternionIntegerLiteral },
-    };
-
     const suffixes_table = comptime blk: {
         const suffixes: []const []const u8 = &.{
             "a",   "u",   "l",
@@ -569,78 +539,74 @@ test "[Complex|Quaternion](Integer base 2, 8, 10, 12, 16) Literals" {
             for (table.prefixes) |prefix| {
                 const reverse_digits = H.reverseString(digits);
                 const next_no_digit: u8 = H.nextNoDigit(digits[digits.len - 1]).?;
-                for (kind_variants) |kind_variant| {
-                    const kind_suffix = kind_variant[0];
-                    const kind = kind_variant[1];
-                    const next_no_digit_kind: Token.Kind = if (next_no_digit < '9') kind else .Identifier;
-                    errdefer std.debug.print("ERROR: digits: {s} | prefix: {s} | next_no_digit {c} | kind_suffix: {s} | kind: {} | next_no_digit_kind: {}\n", .{ digits, prefix, next_no_digit, kind_suffix, kind, next_no_digit_kind });
-                    errdefer std.debug.print("ERROR: full: {s}{s}{s}\n", .{ prefix, digits, kind_suffix });
+                const next_no_digit_kind: Token.Kind = if (next_no_digit < '9') .IntegerLiteral else .Identifier;
+                errdefer std.debug.print("ERROR: digits: {s} | prefix: {s} | next_no_digit {c} | next_no_digit_kind: {}\n", .{ digits, prefix, next_no_digit, next_no_digit_kind });
+                errdefer std.debug.print("ERROR: full: {s}{s}\n", .{ prefix, digits });
 
-                    // all
-                    try testTokenize(H.fmt("{s}{s}{s}", .{ prefix, digits, kind_suffix }), &.{kind});
-                    try testTokenize(H.fmt("{s}{s}{s}", .{ prefix, reverse_digits, kind_suffix }), &.{kind});
+                // all
+                try testTokenize(H.fmt("{s}{s}", .{ prefix, digits }), &.{.IntegerLiteral});
+                try testTokenize(H.fmt("{s}{s}", .{ prefix, reverse_digits }), &.{.IntegerLiteral});
 
-                    // single digit
-                    for (digits) |digit| {
-                        const number = H.fmt("{s}{c}{s}", .{ prefix, digit, kind_suffix });
-                        errdefer std.debug.print("ERROR: number: {s}\n", .{number});
-                        try testTokenize(number, &.{kind});
-                    }
+                // single digit
+                for (digits) |digit| {
+                    const number = H.fmt("{s}{c}", .{ prefix, digit });
+                    errdefer std.debug.print("ERROR: number: {s}\n", .{number});
+                    try testTokenize(number, &.{.IntegerLiteral});
+                }
 
-                    // leading zeros
-                    for (digits) |digit| {
-                        errdefer std.debug.print("ERROR: [000|000_]\n", .{});
-                        try testTokenize(H.fmt("{s}000{c}{s}", .{ prefix, digit, kind_suffix }), &.{kind});
-                        try testTokenize(H.fmt("{s}000_{c}{s}", .{ prefix, digit, kind_suffix }), &.{kind});
-                    }
+                // leading zeros
+                for (digits) |digit| {
+                    errdefer std.debug.print("ERROR: [000|000_]\n", .{});
+                    try testTokenize(H.fmt("{s}000{c}", .{ prefix, digit }), &.{.IntegerLiteral});
+                    try testTokenize(H.fmt("{s}000_{c}", .{ prefix, digit }), &.{.IntegerLiteral});
+                }
 
-                    // underscore
-                    inline for (.{ 1, 2, 3, 4, 5, 13 }) |group_size| {
-                        errdefer std.debug.print("ERROR: | group_size: {}\n", .{group_size});
-                        try testTokenize(H.fmt("{s}{s}{s}", .{ prefix, H.insertEvery(digits, group_size, '_'), kind_suffix }), &.{kind});
-                        try testTokenize(H.fmt("{s}{s}{s}", .{ prefix, H.insertEvery(reverse_digits, group_size, '_'), kind_suffix }), &.{kind});
-                    }
+                // underscore
+                inline for (.{ 1, 2, 3, 4, 5, 13 }) |group_size| {
+                    errdefer std.debug.print("ERROR: | group_size: {}\n", .{group_size});
+                    try testTokenize(H.fmt("{s}{s}", .{ prefix, H.insertEvery(digits, group_size, '_') }), &.{.IntegerLiteral});
+                    try testTokenize(H.fmt("{s}{s}", .{ prefix, H.insertEvery(reverse_digits, group_size, '_') }), &.{.IntegerLiteral});
+                }
 
-                    // wierd underscore
-                    for (digits) |digit| {
-                        errdefer std.debug.print("ERROR: _ digit: {c}\n", .{digit});
-                        if (prefix.len != 0) {
-                            try testTokenize(H.fmt("{s}_{s}", .{ prefix, kind_suffix }), &.{ .IntegerLiteral, .Identifier });
-                            try testTokenize(H.fmt("{s}_{c}{s}", .{ prefix, digit, kind_suffix }), &.{kind});
-                            try testTokenize(H.fmt("{s}____{c}{s}", .{ prefix, digit, kind_suffix }), &.{kind});
-                        }
-
-                        try testTokenize(H.fmt("{s}{c}_{s}", .{ prefix, digit, kind_suffix }), &.{kind});
-                        try testTokenize(H.fmt("{s}{c}__{s}", .{ prefix, digit, kind_suffix }), &.{kind});
-                        try testTokenize(H.fmt("{s}{c}__0{s}", .{ prefix, digit, kind_suffix }), &.{kind});
-                        try testTokenize(H.fmt("{s}{c}_0_{s}", .{ prefix, digit, kind_suffix }), &.{kind});
-
-                        try testTokenize(H.fmt("{s}{c}{c}{s}", .{ prefix, digit, next_no_digit, kind_suffix }), &.{ .IntegerLiteral, next_no_digit_kind });
-                        try testTokenize(H.fmt("{s}{c}{c}0{s}", .{ prefix, digit, next_no_digit, kind_suffix }), &.{ .IntegerLiteral, next_no_digit_kind });
-                    }
-
-                    // suffix
-                    for (suffixes_table) |suffix_permutations| {
-                        for (suffix_permutations) |suffix| {
-                            for (digits) |digit| {
-                                errdefer std.debug.print("ERROR: suffix: {s} | digit: {c}\n", .{ suffix, digit });
-                                if (H.isNoneOrDuoOrHexAndSuffixaA(prefix, suffix)) {
-                                    continue;
-                                }
-                                try testTokenize(H.fmt("{s}{c}{s}{s}", .{ prefix, digit, kind_suffix, suffix }), &.{ kind, .Identifier });
-                            }
-                        }
-                    }
-
-                    // no valid digits
+                // wierd underscore
+                for (digits) |digit| {
+                    errdefer std.debug.print("ERROR: _ digit: {c}\n", .{digit});
                     if (prefix.len != 0) {
-                        var prev_no_digit = digits[digits.len - 1];
-                        while (H.nextNoDigit(prev_no_digit)) |no_digit| {
-                            errdefer std.debug.print("ERROR: prefix: {s} | no_digit: {c}\n", .{ prefix, no_digit });
-                            const no_digit_kind = Token.keywords.get(&.{ prefix[1], no_digit }) orelse .Identifier;
-                            try testTokenize(H.fmt("{s}{c}", .{ prefix, no_digit }), &.{ .IntegerLiteral, no_digit_kind });
-                            prev_no_digit = no_digit;
+                        try testTokenize(H.fmt("{s}_", .{prefix}), &.{ .IntegerLiteral, .Identifier });
+                        try testTokenize(H.fmt("{s}_{c}", .{ prefix, digit }), &.{.IntegerLiteral});
+                        try testTokenize(H.fmt("{s}____{c}", .{ prefix, digit }), &.{.IntegerLiteral});
+                    }
+
+                    try testTokenize(H.fmt("{s}{c}_", .{ prefix, digit }), &.{ .IntegerLiteral, .Underscore });
+                    try testTokenize(H.fmt("{s}{c}__", .{ prefix, digit }), &.{ .IntegerLiteral, .Identifier });
+                    try testTokenize(H.fmt("{s}{c}__0", .{ prefix, digit }), &.{.IntegerLiteral});
+                    try testTokenize(H.fmt("{s}{c}_0_", .{ prefix, digit }), &.{ .IntegerLiteral, .Underscore });
+
+                    try testTokenize(H.fmt("{s}{c}{c}", .{ prefix, digit, next_no_digit }), &.{ .IntegerLiteral, next_no_digit_kind });
+                    try testTokenize(H.fmt("{s}{c}{c}0", .{ prefix, digit, next_no_digit }), &.{ .IntegerLiteral, next_no_digit_kind });
+                }
+
+                // suffix
+                for (suffixes_table) |suffix_permutations| {
+                    for (suffix_permutations) |suffix| {
+                        for (digits) |digit| {
+                            errdefer std.debug.print("ERROR: suffix: {s} | digit: {c}\n", .{ suffix, digit });
+                            if (H.isNoneOrDuoOrHexAndSuffixaA(prefix, suffix)) {
+                                continue;
+                            }
+                            try testTokenize(H.fmt("{s}{c}{s}", .{ prefix, digit, suffix }), &.{ .IntegerLiteral, .Identifier });
                         }
+                    }
+                }
+
+                // no valid digits
+                if (prefix.len != 0) {
+                    var prev_no_digit = digits[digits.len - 1];
+                    while (H.nextNoDigit(prev_no_digit)) |no_digit| {
+                        errdefer std.debug.print("ERROR: prefix: {s} | no_digit: {c}\n", .{ prefix, no_digit });
+                        const no_digit_kind = Token.keywords.get(&.{ prefix[1], no_digit }) orelse .Identifier;
+                        try testTokenize(H.fmt("{s}{c}", .{ prefix, no_digit }), &.{ .IntegerLiteral, no_digit_kind });
+                        prev_no_digit = no_digit;
                     }
                 }
             }
@@ -648,7 +614,7 @@ test "[Complex|Quaternion](Integer base 2, 8, 10, 12, 16) Literals" {
     }
 }
 
-test "[Complex|Quaternion](Float[Scientific] IntegerScientific base 10) Literals" {
+test "Float[Scientific] IntegerScientific base 10 Literals" {
     const H = struct {
         var fmt_buf: [128]u8 = undefined;
         fn fmt(comptime format: []const u8, args: anytype) []const u8 {
@@ -658,22 +624,10 @@ test "[Complex|Quaternion](Float[Scientific] IntegerScientific base 10) Literals
 
     const digits = "0123456789";
 
-    const infos: []const struct { []const u8, []const u8, Token.Kind, Token.Kind } = &.{
-        .{ "", "", .IntegerLiteral, .FloatLiteral },
-        .{ "+", "", .IntegerLiteral, .FloatLiteral },
-        .{ "-", "", .FloatLiteral, .FloatLiteral },
-
-        .{ "", "i", .ComplexIntegerLiteral, .ComplexFloatLiteral },
-        .{ "+", "i", .ComplexIntegerLiteral, .ComplexFloatLiteral },
-        .{ "-", "i", .ComplexFloatLiteral, .ComplexFloatLiteral },
-
-        .{ "", "j", .QuaternionIntegerLiteral, .QuaternionFloatLiteral },
-        .{ "+", "j", .QuaternionIntegerLiteral, .QuaternionFloatLiteral },
-        .{ "-", "j", .QuaternionFloatLiteral, .QuaternionFloatLiteral },
-
-        .{ "", "k", .QuaternionIntegerLiteral, .QuaternionFloatLiteral },
-        .{ "+", "k", .QuaternionIntegerLiteral, .QuaternionFloatLiteral },
-        .{ "-", "k", .QuaternionFloatLiteral, .QuaternionFloatLiteral },
+    const infos: []const struct { []const u8, Token.Kind } = &.{
+        .{ "", .IntegerLiteral },
+        .{ "+", .IntegerLiteral },
+        .{ "-", .FloatLiteral },
     };
     const exponents: []const []const u8 = &.{ "e", "E", "" };
     for (exponents) |exponent| {
@@ -682,78 +636,76 @@ test "[Complex|Quaternion](Float[Scientific] IntegerScientific base 10) Literals
             if (exponent.len == 0 and modifier.len != 0) {
                 continue;
             }
-            const kind_suffix = info[1];
-            const kind = info[2];
-            const float_kind = info[3];
-            errdefer std.debug.print("ERROR: exponent: \"{s}\" | modifier: \"{s}\" | kind_suffix: {s} | kind: {}]\n", .{ exponent, modifier, kind_suffix, kind });
+            const kind = info[1];
+            errdefer std.debug.print("ERROR: exponent: \"{s}\" | modifier: \"{s}\" | kind: {}]\n", .{ exponent, modifier, kind });
 
             // digits
             for (digits) |digit1| {
                 for (digits) |digit2| {
                     errdefer std.debug.print("ERROR: all digit1: {c} | digit2: {c}\n", .{ digit1, digit2 });
-                    // digit.digit(suffix)
-                    try testTokenize(H.fmt("{c}.{c}{s}", .{ digit1, digit2, kind_suffix }), &.{float_kind});
+                    // digit.digit
+                    try testTokenize(H.fmt("{c}.{c}", .{ digit1, digit2 }), &.{.FloatLiteral});
 
-                    // digit(exp)[modifier]digit(suffix)
-                    try testTokenize(H.fmt("{c}{s}{s}{c}{s}", .{ digit1, exponent, modifier, digit2, kind_suffix }), &.{kind});
-                    // digit.digit(exp)[modifier]digit(suffix)
-                    try testTokenize(H.fmt("{c}.{c}{s}{s}{c}{s}", .{ digit1, digit2, exponent, modifier, digit2, kind_suffix }), &.{float_kind});
+                    // digit(exp)[modifier]digit
+                    try testTokenize(H.fmt("{c}{s}{s}{c}", .{ digit1, exponent, modifier, digit2 }), &.{kind});
+                    // digit.digit(exp)[modifier]digit
+                    try testTokenize(H.fmt("{c}.{c}{s}{s}{c}", .{ digit1, digit2, exponent, modifier, digit2 }), &.{.FloatLiteral});
 
-                    // digit(exp)[modifier](digit)digit(suffix)
-                    try testTokenize(H.fmt("{c}{s}{s}{c}{c}{s}", .{ digit1, exponent, modifier, digit1, digit2, kind_suffix }), &.{kind});
-                    // digit.digit(exp)[modifier](digit)digit(suffix)
-                    try testTokenize(H.fmt("{c}.{c}{s}{s}{c}{c}{s}", .{ digit1, digit2, exponent, modifier, digit1, digit2, kind_suffix }), &.{float_kind});
+                    // digit(exp)[modifier](digit)digit
+                    try testTokenize(H.fmt("{c}{s}{s}{c}{c}", .{ digit1, exponent, modifier, digit1, digit2 }), &.{kind});
+                    // digit.digit(exp)[modifier](digit)digit
+                    try testTokenize(H.fmt("{c}.{c}{s}{s}{c}{c}", .{ digit1, digit2, exponent, modifier, digit1, digit2 }), &.{.FloatLiteral});
 
-                    // digit(exp)[modifier]digit(digit)digit(suffix)
-                    try testTokenize(H.fmt("{c}{s}{s}{c}{c}{c}{s}", .{ digit1, exponent, modifier, digit2, digit1, digit2, kind_suffix }), &.{kind});
-                    // digit.digit(exp)[modifier]digit(digit)digit(suffix)
-                    try testTokenize(H.fmt("{c}.{c}{s}{s}{c}{c}{c}{s}", .{ digit1, digit1, exponent, modifier, digit2, digit1, digit2, kind_suffix }), &.{float_kind});
+                    // digit(exp)[modifier]digit(digit)digit
+                    try testTokenize(H.fmt("{c}{s}{s}{c}{c}{c}", .{ digit1, exponent, modifier, digit2, digit1, digit2 }), &.{kind});
+                    // digit.digit(exp)[modifier]digit(digit)digit
+                    try testTokenize(H.fmt("{c}.{c}{s}{s}{c}{c}{c}", .{ digit1, digit1, exponent, modifier, digit2, digit1, digit2 }), &.{.FloatLiteral});
 
-                    // digit(digit)digit(exp)[modifier]digit(suffix)
-                    try testTokenize(H.fmt("{c}{c}{c}{s}{s}{c}{s}", .{ digit1, digit2, digit2, exponent, modifier, digit1, kind_suffix }), &.{kind});
-                    // digit(digit).digit(exp)[modifier]digit(suffix)
-                    try testTokenize(H.fmt("{c}{c}.{c}{s}{s}{c}{s}", .{ digit1, digit2, digit2, exponent, modifier, digit1, kind_suffix }), &.{float_kind});
+                    // digit(digit)digit(exp)[modifier]digit
+                    try testTokenize(H.fmt("{c}{c}{c}{s}{s}{c}", .{ digit1, digit2, digit2, exponent, modifier, digit1 }), &.{kind});
+                    // digit(digit).digit(exp)[modifier]digit
+                    try testTokenize(H.fmt("{c}{c}.{c}{s}{s}{c}", .{ digit1, digit2, digit2, exponent, modifier, digit1 }), &.{.FloatLiteral});
                 }
             }
 
             // some
-            try testTokenize(H.fmt("12345{s}{s}67890{s}", .{ exponent, modifier, kind_suffix }), &.{kind});
-            try testTokenize(H.fmt("01234{s}{s}56789{s}", .{ exponent, modifier, kind_suffix }), &.{kind});
-            try testTokenize(H.fmt("012.34{s}{s}56789{s}", .{ exponent, modifier, kind_suffix }), &.{float_kind});
-            try testTokenize(H.fmt("1234567890.0{s}{s}1{s}", .{ exponent, modifier, kind_suffix }), &.{float_kind});
-            try testTokenize(H.fmt("0123456789.0{s}{s}1{s}", .{ exponent, modifier, kind_suffix }), &.{float_kind});
-            try testTokenize(H.fmt("12345.67890{s}{s}1{s}", .{ exponent, modifier, kind_suffix }), &.{float_kind});
-            try testTokenize(H.fmt("0123.456789{s}{s}1{s}", .{ exponent, modifier, kind_suffix }), &.{float_kind});
+            try testTokenize(H.fmt("12345{s}{s}67890", .{ exponent, modifier }), &.{kind});
+            try testTokenize(H.fmt("01234{s}{s}56789", .{ exponent, modifier }), &.{kind});
+            try testTokenize(H.fmt("012.34{s}{s}56789", .{ exponent, modifier }), &.{.FloatLiteral});
+            try testTokenize(H.fmt("1234567890.0{s}{s}1", .{ exponent, modifier }), &.{.FloatLiteral});
+            try testTokenize(H.fmt("0123456789.0{s}{s}1", .{ exponent, modifier }), &.{.FloatLiteral});
+            try testTokenize(H.fmt("12345.67890{s}{s}1", .{ exponent, modifier }), &.{.FloatLiteral});
+            try testTokenize(H.fmt("0123.456789{s}{s}1", .{ exponent, modifier }), &.{.FloatLiteral});
 
             // underscore
-            try testTokenize(H.fmt("123_4{s}{s}56_789_0{s}", .{ exponent, modifier, kind_suffix }), &.{kind});
-            try testTokenize(H.fmt("0_123_45{s}{s}6_789{s}", .{ exponent, modifier, kind_suffix }), &.{kind});
-            try testTokenize(H.fmt("0_1{s}{s}0_1{s}", .{ exponent, modifier, kind_suffix }), &.{kind});
-            try testTokenize(H.fmt("1_2_3_4_4{s}{s}5_6_7_8_9_0{s}", .{ exponent, modifier, kind_suffix }), &.{kind});
-            try testTokenize(H.fmt("0_1_2_3_4_5{s}{s}5_6_7_8_9{s}", .{ exponent, modifier, kind_suffix }), &.{kind});
-            try testTokenize(H.fmt("0_12.3_45{s}{s}6_789{s}", .{ exponent, modifier, kind_suffix }), &.{float_kind});
-            try testTokenize(H.fmt("0_123_4.56_789{s}{s}1_2{s}", .{ exponent, modifier, kind_suffix }), &.{float_kind});
-            try testTokenize(H.fmt("123_45.6_789_0{s}{s}1_2{s}", .{ exponent, modifier, kind_suffix }), &.{float_kind});
-            try testTokenize(H.fmt("00.0_1{s}{s}0_1{s}", .{ exponent, modifier, kind_suffix }), &.{float_kind});
-            try testTokenize(H.fmt("0_1.1_0{s}{s}1_0{s}", .{ exponent, modifier, kind_suffix }), &.{float_kind});
-            try testTokenize(H.fmt("1___1.1___1{s}{s}1____1____{s}", .{ exponent, modifier, kind_suffix }), &.{float_kind});
-
+            try testTokenize(H.fmt("123_4{s}{s}56_789_0", .{ exponent, modifier }), &.{kind});
+            try testTokenize(H.fmt("0_123_45{s}{s}6_789", .{ exponent, modifier }), &.{kind});
+            try testTokenize(H.fmt("0_1{s}{s}0_1", .{ exponent, modifier }), &.{kind});
+            try testTokenize(H.fmt("1_2_3_4_4{s}{s}5_6_7_8_9_0", .{ exponent, modifier }), &.{kind});
+            try testTokenize(H.fmt("0_1_2_3_4_5{s}{s}5_6_7_8_9", .{ exponent, modifier }), &.{kind});
+            try testTokenize(H.fmt("0_12.3_45{s}{s}6_789", .{ exponent, modifier }), &.{.FloatLiteral});
+            try testTokenize(H.fmt("0_123_4.56_789{s}{s}1_2", .{ exponent, modifier }), &.{.FloatLiteral});
+            try testTokenize(H.fmt("123_45.6_789_0{s}{s}1_2", .{ exponent, modifier }), &.{.FloatLiteral});
+            try testTokenize(H.fmt("00.0_1{s}{s}0_1", .{ exponent, modifier }), &.{.FloatLiteral});
+            try testTokenize(H.fmt("0_1.1_0{s}{s}1_0", .{ exponent, modifier }), &.{.FloatLiteral});
+            try testTokenize(H.fmt("1___1.1___1{s}{s}1____1", .{ exponent, modifier }), &.{.FloatLiteral});
+            try testTokenize(H.fmt("1___1.1___1{s}{s}1____1____", .{ exponent, modifier }), &.{ .FloatLiteral, .Identifier });
             // suffix
-            for ([_][]const u8{ "f", "F", "l", "L" }) |bad_suffix| {
+            for ([_][]const u8{ "f", "F", "l", "L" }) |suffix| {
                 for (digits) |digit1| {
                     for (digits) |digit2| {
                         // ditit.digit(exponent)[modifier]digit(bad_suffix)
-                        try testTokenize(H.fmt("{c}.{c}{s}{s}{c}{s}", .{ digit1, digit2, exponent, modifier, digit2, bad_suffix }), &.{ .FloatLiteral, .Identifier });
+                        try testTokenize(H.fmt("{c}.{c}{s}{s}{c}{s}", .{ digit1, digit2, exponent, modifier, digit2, suffix }), &.{ .FloatLiteral, .Identifier });
                     }
                 }
             }
 
             // big
-            try testTokenize(H.fmt("1123{s}{s}1232941232456190123023487{s}", .{ exponent, modifier, kind_suffix }), &.{kind});
-            try testTokenize(H.fmt("1212331{s}{s}284376{s}", .{ exponent, modifier, kind_suffix }), &.{kind});
+            try testTokenize(H.fmt("1123{s}{s}1232941232456190123023487", .{ exponent, modifier }), &.{kind});
+            try testTokenize(H.fmt("1212331{s}{s}284376", .{ exponent, modifier }), &.{kind});
 
-            try testTokenize(H.fmt("1123.1232941232456190123023487{s}{s}1324{s}", .{ exponent, modifier, kind_suffix }), &.{float_kind});
-            try testTokenize(H.fmt("1212331.284376{s}{s}1920{s}", .{ exponent, modifier, kind_suffix }), &.{float_kind});
+            try testTokenize(H.fmt("1123.1232941232456190123023487{s}{s}1324", .{ exponent, modifier }), &.{.FloatLiteral});
+            try testTokenize(H.fmt("1212331.284376{s}{s}1920", .{ exponent, modifier }), &.{.FloatLiteral});
         }
 
         // nothing after exponent
@@ -769,14 +721,52 @@ test "[Complex|Quaternion](Float[Scientific] IntegerScientific base 10) Literals
         }
     }
 
+    try testTokenize("1.1", &.{.FloatLiteral});
+    try testTokenize("1_1.1_1", &.{.FloatLiteral});
+    try testTokenize("1_.1_", &.{ .IntegerLiteral, .Underscore, .Period, .IntegerLiteral, .Underscore });
+    try testTokenize("1_._1_", &.{ .IntegerLiteral, .Underscore, .Period, .Identifier });
+
+    try testTokenize("1e-1", &.{.FloatLiteral});
+    try testTokenize("1_1e-1_1", &.{.FloatLiteral});
+    try testTokenize("1_e-1_", &.{ .IntegerLiteral, .Identifier, .Minus, .IntegerLiteral, .Underscore });
+    try testTokenize("1_e-___1_", &.{ .IntegerLiteral, .Identifier, .Minus, .Identifier });
+
     try testTokenize("1e--2", &.{ .IntegerLiteral, .Identifier, .Minus, .Minus, .IntegerLiteral });
     try testTokenize("1e---2", &.{ .IntegerLiteral, .Identifier, .Minus, .Minus, .Minus, .IntegerLiteral });
 }
 
 // TODO: do test in a for loop for all at onece
-test "[Complex|Quaterion](FloatScientific base 2, 16) Literals" {}
+test "Float[Scientific] base 2, 16 Literals" {
+    try testTokenize("0b1111_1111.1111_1111", &.{.FloatLiteral});
+    try testTokenize("0xf_f.f_f", &.{.FloatLiteral});
+    try testTokenize("0b1111_1111.1111_1111p12", &.{.FloatLiteral});
+    try testTokenize("0xf_f.f_fp12", &.{.FloatLiteral});
+}
 
-fn testTokenize(buffer: []const u8, expected_kinds: []const Token.Kind) !void {
+// TODO: check fuzz
+test "fuzz valid integer literals" {
+    try std.testing.fuzz({}, fuzzValidIntegerLiterals, .{});
+}
+
+test "fuzz entire tokenizer" {
+    try std.testing.fuzz({}, fuzzEntireTokenizer, .{
+        .corpus = &.{
+            "",
+            "0b1010_0101 0o77_1 0d99_0 0z1A_B 0xFF_00 123_456",
+            "0b1.1 0b1.0p-2 0xf_f.f_f 0x1.921fb5p+1 123.456e-7 1e+10",
+            "0b_1 0x_ 0b1_ 1_.1_ 1_._1_ 1e--2 0x1.p2 0bi 0b1i 12j 3.4k",
+            "fn pub const var if else while for return true false and or",
+            "_ _1 __ foo_bar123",
+            "+ += - -= * *= / /= % %= ! != = == < <= > >= & &= | |= ^ ^= : :=",
+            "( ) { } , . ; @ _",
+            "// comment\n/// doc comment\n//! top-level doc\n// no newline",
+            "   \t\r\n  ",
+            "\x00 \xff 0x 0b2 0zG",
+        },
+    });
+}
+
+fn testTokenize(buffer: []const u8, expected_kinds_nullable: ?[]const Token.Kind) !void {
     const allocator = std.testing.allocator;
 
     var tokenizer = Tokenizer.init(allocator, buffer);
@@ -789,8 +779,24 @@ fn testTokenize(buffer: []const u8, expected_kinds: []const Token.Kind) !void {
     try std.testing.expect(eof_token.start == buffer.len);
     try std.testing.expect(eof_token.end == buffer.len);
 
+    for (tokens) |token| {
+        errdefer std.debug.print("ERROR: bad token: kind: {any} | span: {}..{} | string: {s}\n", .{ token.kind, token.start, token.end, token.string(buffer) });
+        try std.testing.expect(token.kind != .Eof);
+        try std.testing.expect(token.start < token.end);
+    }
+
+    var previous_token = tokenizer.tokens.items[0];
+    for (tokenizer.tokens.items[1..]) |token| {
+        errdefer std.debug.print("ERROR: bad chain boundries: previous_token.end = {} !<= token.start = {}\n", .{ previous_token.end, token.start });
+        try std.testing.expect(previous_token.end <= token.start);
+        previous_token = token;
+    }
+
+    const expected_kinds = expected_kinds_nullable orelse return;
+
     if (expected_kinds.len != tokens.len) {
-        std.debug.print("\nExpected kinds({}): \n", .{expected_kinds.len});
+        std.debug.print("\nERROR:\n", .{});
+        std.debug.print("Expected kinds({}): \n", .{expected_kinds.len});
         for (expected_kinds) |expected_kind| {
             std.debug.print("    {any}\n", .{expected_kind});
         }
@@ -803,20 +809,8 @@ fn testTokenize(buffer: []const u8, expected_kinds: []const Token.Kind) !void {
     try std.testing.expectEqual(expected_kinds.len, tokens.len);
 
     for (0.., expected_kinds, tokens) |i, expected_kind, token| {
-        errdefer std.debug.print("for kind index {}\n", .{i});
+        errdefer std.debug.print("ERROR: incorrect kind: for index: {}\n", .{i});
         try std.testing.expectEqual(expected_kind, token.kind);
-    }
-
-    var previous_token = tokenizer.tokens.items[0];
-    for (tokenizer.tokens.items[1..]) |token| {
-        errdefer std.debug.print("previous_token.end = {} !<= token.start = {}\n", .{ previous_token.end, token.start });
-        try std.testing.expect(previous_token.end <= token.start);
-        previous_token = token;
-    }
-
-    for (tokens) |token| {
-        errdefer std.debug.print("token.start = {} < token.end = {}\n", .{ token.start, token.end });
-        try std.testing.expect(token.start < token.end);
     }
 
     if (expected_kinds.len == 1) {
@@ -830,23 +824,7 @@ fn testTokenize(buffer: []const u8, expected_kinds: []const Token.Kind) !void {
     }
 }
 
-// TODO: check fuzz tests
-test "fuzz valid integer literals" {
-    try std.testing.fuzz({}, fuzzValidIntegerLiterals, .{});
-}
-
-test "fuzz entire tokenizer" {
-    try std.testing.fuzz({}, fuzzEntireTokenizer, .{
-        .corpus = &.{
-            "0b1010 0xFF 0z1A 0o77 0d99 12345",
-            "fn main() { return 0x0; }",
-            "\"unterminated string",
-            "// comment at eof",
-            "0x 0b2 0zG \x00 \xff",
-        },
-    });
-}
-
+// TODO: check ai
 fn fuzzValidIntegerLiterals(_: void, smith: *std.testing.Smith) !void {
     const bases = [_]struct { prefix: []const u8, digits: []const u8 }{
         .{ .prefix = "0b", .digits = "01" },
@@ -884,34 +862,9 @@ fn fuzzValidIntegerLiterals(_: void, smith: *std.testing.Smith) !void {
 }
 
 fn fuzzEntireTokenizer(_: void, smith: *std.testing.Smith) !void {
-    var buf: [256]u8 = undefined;
-    const len = smith.valueRangeAtMost(u8, 0, @intCast(buf.len - 1));
+    var buf: [512]u8 = undefined;
+    const len = smith.valueRangeAtMost(u9, 0, @intCast(buf.len - 1));
     const input = buf[0..len];
     smith.bytes(input);
-
-    var tokenizer = Tokenizer.init(std.testing.allocator, input);
-    var prev_end: usize = 0;
-    var token_count: usize = 0;
-
-    try tokenizer.tokenize();
-    defer tokenizer.deinit();
-
-    for (tokenizer.tokens.items) |tok| {
-        // 1. Span must always stay within input bounds
-        std.debug.assert(tok.start <= tok.end);
-        std.debug.assert(tok.end <= input.len);
-
-        // 2. Tokens must move forward (no overlapping or infinite loops)
-        std.debug.assert(tok.start >= prev_end);
-
-        if (tok.kind == .Eof) break;
-
-        // 3. Every non-EOF token (including .invalid) must consume >= 1 byte
-        // (Remove this if your tokenizer stops immediately on .invalid)
-        std.debug.assert(tok.end > tok.start);
-
-        prev_end = tok.end;
-        token_count += 1;
-        std.debug.assert(token_count <= input.len + 1);
-    }
+    try testTokenize(input, null);
 }

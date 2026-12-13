@@ -30,10 +30,6 @@ pub const Kind = enum {
 
     IntegerLiteral,
     FloatLiteral,
-    ComplexIntegerLiteral,
-    ComplexFloatLiteral,
-    QuaternionIntegerLiteral,
-    QuaternionFloatLiteral,
     BoolLiteral,
 
     Identifier,
