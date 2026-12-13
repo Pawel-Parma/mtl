@@ -177,6 +177,7 @@ export default grammar({
 
         bool_literal: _ => choice('true', 'false'),
 
+        // TODO: update literals
         integer_literal: $ => choice(
             $.integer_b2,
             $.integer_b8,
