@@ -1,6 +1,6 @@
 const std = @import("std");
 
-const File = @import("file.zig");
+const Unit = @import("unit.zig");
 const Token = @import("token.zig");
 const Node = @import("node.zig");
 
@@ -154,11 +154,11 @@ pub const Type = enum {
     }
 };
 
-pub inline fn node(self: *const Declaration, file: File) ?Node {
+pub inline fn node(self: *const Declaration, unit: Unit) ?Node {
     const node_index = self.node_index orelse return null;
-    return file.ast.items[node_index];
+    return unit.ast.items[node_index];
 }
 
-pub inline fn string(self: *const Declaration, file: File) []const u8 {
-    return self.node(file).?.string(file);
+pub inline fn string(self: *const Declaration, unit: Unit) []const u8 {
+    return self.node(unit).?.string(unit);
 }

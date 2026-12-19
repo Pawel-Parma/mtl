@@ -1,6 +1,6 @@
 const std = @import("std");
 
-const File = @import("file.zig");
+const File = @import("unit.zig");
 const Token = @import("token.zig");
 
 pub const Nodes = std.ArrayList(Node);
@@ -84,10 +84,10 @@ pub const Kind = enum {
             .Percent => .BinaryPercent,
             .DoubleEquals => .BinaryDoubleEquals,
             .BangEquals => .BinaryBangEquals,
-            .GraterThan => .BinaryGraterThan,
-            .GraterThanEquals => .BinaryGraterEqualsThan,
-            .LesserThan => .BinaryLesserThan,
-            .LesserThanEquals => .BinaryLesserEqualsThan,
+            .GreaterThan => .BinaryGraterThan,
+            .GreaterThanEquals => .BinaryGraterEqualsThan,
+            .LessThan => .BinaryLesserThan,
+            .LessThanEquals => .BinaryLesserEqualsThan,
             .And => .BinaryAnd,
             .Or => .BinaryOr,
             .Xor => .BinaryXor,
@@ -97,11 +97,11 @@ pub const Kind = enum {
     }
 };
 
-pub inline fn token(self: *const Node, file: File) ?Token {
+pub inline fn token(self: *const Node, unit: File) ?Token {
     const idx = self.token_index orelse return null;
-    return file.tokens.items[idx];
+    return unit.tokens.items[idx];
 }
 
-pub inline fn string(self: *const Node, file: File) []const u8 {
-    return self.token(file).?.string(file.buffer);
+pub inline fn string(self: *const Node, unit: File) []const u8 {
+    return self.token(unit).?.string(unit.buffer);
 }

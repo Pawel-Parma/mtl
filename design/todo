@@ -38,7 +38,6 @@ compile and run
 
 add check if the number can fit inside the type
 
-refactor file.zig
 multifile
 
 // TODO make doc comments error on wrong places

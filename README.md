@@ -3,7 +3,7 @@ A small experimental compiler front-end written in Zig.
 
 > [!important]  
 > This project uses nominated zig versions  
-> nominated version: 0.17.0
+> nominated version: 0.17.1
 
 ## Build
 1. Install the nominated zig version 
@@ -68,4 +68,6 @@ fn add(a: u8, b: u8) u8 {
 
 ## TODO:
  - Add tests to tokenizer, printer, parser
+ - Remove most of mtl/ becouse they are tests and not examples
+ - Refactor semantic 
      

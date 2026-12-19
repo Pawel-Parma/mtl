@@ -2,7 +2,7 @@ const std = @import("std");
 
 const Args = @import("args.zig");
 const Printer = @import("printer.zig");
-const File = @import("file.zig");
+const Unit = @import("unit.zig");
 const Compiler = @import("compiler.zig");
 
 const Code = enum(u8) {
@@ -19,6 +19,7 @@ const Code = enum(u8) {
 
 pub fn main(init: std.process.Init) u8 {
     const io = init.io;
+    // TODO: probably the best if the arena allocator was not passed into init but they should create their own arena when needed
     const arena_allocator = init.arena.allocator();
 
     var buffer: [2048]u8 = undefined;
@@ -39,14 +40,15 @@ pub fn main(init: std.process.Init) u8 {
             printer.printColor(Args.help_text, .{});
         },
         .Compile => {
+            // TODO: change file_path ownership
             const file_path = args.getMainFilePath().?;
-
-            const file = File.init(io, std.Io.Dir.cwd(), arena_allocator, file_path) catch |err| {
+            var unit = Unit.init(io, std.Io.Dir.cwd(), arena_allocator, file_path) catch |err| {
                 printer.printError("Failed to read file: {any}\n", .{err});
                 return Code.ReadingFileFailed.value();
             };
+            defer unit.deinit();
 
-            var compiler = Compiler.init(arena_allocator, printer, args, file);
+            var compiler = Compiler.init(arena_allocator, printer, &args, &unit);
             compiler.compile() catch |err| switch (err) {
                 error.OutOfMemory => {
                     printer.printError("Out of memory\n", .{});

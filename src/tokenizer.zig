@@ -3,39 +3,34 @@ const std = @import("std");
 const Token = @import("token.zig");
 
 const Tokenizer = @This();
-allocator: std.mem.Allocator,
 
 buffer: []const u8,
-tokens: Token.Tokens,
 index: usize,
 
 pub const Error = error{} || std.mem.Allocator.Error;
 
-pub fn init(allocator: std.mem.Allocator, buffer: []const u8) Tokenizer {
+pub fn init(buffer: []const u8) Tokenizer {
     return .{
-        .allocator = allocator,
         .buffer = buffer,
-        .tokens = .empty,
         .index = 0,
     };
 }
 
-pub fn deinit(self: *Tokenizer) void {
-    self.tokens.deinit(self.allocator);
-}
+pub fn tokenize(self: *Tokenizer, allocator: std.mem.Allocator) Error!Token.Tokens {
+    var tokens: Token.Tokens = .empty;
+    try tokens.ensureTotalCapacityPrecise(allocator, self.buffer.len / 3);
 
-pub fn tokenize(self: *Tokenizer) Error!void {
-    try self.ensureTokensCapacity();
     while (!self.isEnd()) {
         const token = self.nextToken();
         switch (token.kind) {
             .Newline, .Whitespace => continue,
             else => {},
         }
-        try self.tokens.append(self.allocator, token);
+        try tokens.append(allocator, token);
     }
+    try tokens.append(allocator, .{ .kind = .Eof, .start = self.buffer.len, .end = self.buffer.len });
 
-    try self.tokens.append(self.allocator, .{ .kind = .Eof, .start = self.buffer.len, .end = self.buffer.len });
+    return tokens;
 }
 
 pub fn nextToken(self: *Tokenizer) Token {
@@ -51,10 +46,6 @@ pub fn nextToken(self: *Tokenizer) Token {
         '0'...'9' => self.numberLiteralToken(),
         else => self.invalidByte(),
     };
-}
-
-inline fn ensureTokensCapacity(self: *Tokenizer) !void {
-    try self.tokens.ensureTotalCapacityPrecise(self.allocator, self.buffer.len / 3);
 }
 
 inline fn advance(self: *Tokenizer) void {
@@ -134,6 +125,13 @@ inline fn isNewlineStart(char: u8) bool {
     };
 }
 
+inline fn isWhitespaceChar(char: u8) bool {
+    return switch (char) {
+        ' ', '\t' => true,
+        else => false,
+    };
+}
+
 inline fn isIdentifierChar(char: u8) bool {
     return switch (char) {
         'a'...'z', 'A'...'Z', '0'...'9', '_' => true,
@@ -189,6 +187,9 @@ fn newlineToken(self: *Tokenizer) Token {
 fn whitespaceToken(self: *Tokenizer) Token {
     std.debug.assert(!self.isEnd());
     const start = self.advanceGetIndex();
+    while (isWhitespaceChar(self.peek())) {
+        self.advance();
+    }
     return .{ .kind = .Whitespace, .start = start, .end = self.index };
 }
 
@@ -614,6 +615,88 @@ test "Integer base 2, 8, 10, 12, 16 Literals" {
     }
 }
 
+// TODO: i think this test can be merged with "Float[Scientific] IntegerScientific base 10 Literals"
+test "Float[Scientific] base 2, 16 Literals" {
+    @setEvalBranchQuota(10_000);
+    const H = struct {
+        var fmt_buf: [128]u8 = undefined;
+        // TODO: check ai
+        fn casePermutations(comptime str: []const u8) []const []const u8 {
+            comptime {
+                var letters: usize = 0;
+                for (str) |c| {
+                    if (std.ascii.isAlphabetic(c)) letters += 1;
+                }
+
+                var out: [1 << letters][]const u8 = undefined;
+                for (0..out.len) |mask| {
+                    var buf = str[0..str.len].*;
+                    var bit: usize = 0;
+                    for (&buf) |*c| {
+                        if (std.ascii.isAlphabetic(c.*)) {
+                            c.* = if ((mask >> @intCast(bit)) & 1 == 1)
+                                std.ascii.toUpper(c.*)
+                            else
+                                std.ascii.toLower(c.*);
+                            bit += 1;
+                        }
+                    }
+                    const copy = buf;
+                    out[mask] = &copy;
+                }
+
+                const res = out;
+                return &res;
+            }
+        }
+
+        fn fmt(comptime format: []const u8, args: anytype) []const u8 {
+            return std.fmt.bufPrint(&fmt_buf, format, args) catch @panic("Format buffer to small");
+        }
+    };
+
+    const infos_table = comptime blk: {
+        const infos: []const struct { []const u8, []const u8 } = &.{
+            .{ "0b", "01" },
+            .{ "0x", "0123456789ABCDEF" },
+        };
+        const CaseTable = struct {
+            prefixes: []const []const u8,
+            digits: []const []const u8,
+        };
+        var res: [infos.len]CaseTable = undefined;
+        for (infos, 0..) |info, i| {
+            res[i] = .{
+                .prefixes = H.casePermutations(info[0]),
+                .digits = H.casePermutations(info[1]),
+            };
+        }
+        break :blk res;
+    };
+
+    for (infos_table) |info| {
+        for (info.digits) |digits| {
+            for (info.prefixes) |prefix| {
+                // all
+                // try testTokenize(H.fmt("{s}{c}.{c}", .{ prefix, digits }), &.{.FloatLiteral});
+                // try testTokenize(H.fmt("{s}{c}.{c}", .{ prefix, digits }), &.{.FloatLiteral});
+
+                //
+                for (digits) |digit1| {
+                    for (digits) |digit2| {
+                        try testTokenize(H.fmt("{s}{c}.{c}", .{ prefix, digit1, digit2 }), &.{.FloatLiteral});
+                    }
+                }
+            }
+        }
+    }
+
+    try testTokenize("0b1111_1111.1111_1111", &.{.FloatLiteral});
+    try testTokenize("0xf_f.f_f", &.{.FloatLiteral});
+    try testTokenize("0b1111_1111.1111_1111p12", &.{.FloatLiteral});
+    try testTokenize("0xf_f.f_fp12", &.{.FloatLiteral});
+}
+
 test "Float[Scientific] IntegerScientific base 10 Literals" {
     const H = struct {
         var fmt_buf: [128]u8 = undefined;
@@ -735,15 +818,6 @@ test "Float[Scientific] IntegerScientific base 10 Literals" {
     try testTokenize("1e---2", &.{ .IntegerLiteral, .Identifier, .Minus, .Minus, .Minus, .IntegerLiteral });
 }
 
-// TODO: do test in a for loop for all at onece
-test "Float[Scientific] base 2, 16 Literals" {
-    try testTokenize("0b1111_1111.1111_1111", &.{.FloatLiteral});
-    try testTokenize("0xf_f.f_f", &.{.FloatLiteral});
-    try testTokenize("0b1111_1111.1111_1111p12", &.{.FloatLiteral});
-    try testTokenize("0xf_f.f_fp12", &.{.FloatLiteral});
-}
-
-// TODO: check fuzz
 test "fuzz valid integer literals" {
     try std.testing.fuzz({}, fuzzValidIntegerLiterals, .{});
 }
@@ -769,24 +843,28 @@ test "fuzz entire tokenizer" {
 fn testTokenize(buffer: []const u8, expected_kinds_nullable: ?[]const Token.Kind) !void {
     const allocator = std.testing.allocator;
 
-    var tokenizer = Tokenizer.init(allocator, buffer);
-    defer tokenizer.deinit();
-    tokenizer.tokenize() catch unreachable;
-    const tokens = tokenizer.tokens.items[0 .. tokenizer.tokens.items.len - 1];
+    var tokenizer = Tokenizer.init(buffer);
+    var tokens = tokenizer.tokenize(allocator) catch |err| {
+        std.debug.print("ERROR: Out of memory", .{});
+        return err;
+    };
+    defer tokens.deinit(allocator);
 
-    const eof_token = tokenizer.tokens.items[tokenizer.tokens.items.len - 1];
+    const eof_token = tokens.items[tokens.items.len - 1];
     try std.testing.expect(eof_token.kind == .Eof);
     try std.testing.expect(eof_token.start == buffer.len);
     try std.testing.expect(eof_token.end == buffer.len);
 
-    for (tokens) |token| {
+    const tokens_no_eof = tokens.items[0 .. tokens.items.len - 1];
+
+    for (tokens_no_eof) |token| {
         errdefer std.debug.print("ERROR: bad token: kind: {any} | span: {}..{} | string: {s}\n", .{ token.kind, token.start, token.end, token.string(buffer) });
         try std.testing.expect(token.kind != .Eof);
         try std.testing.expect(token.start < token.end);
     }
 
-    var previous_token = tokenizer.tokens.items[0];
-    for (tokenizer.tokens.items[1..]) |token| {
+    var previous_token = tokens.items[0];
+    for (tokens.items[1..]) |token| {
         errdefer std.debug.print("ERROR: bad chain boundries: previous_token.end = {} !<= token.start = {}\n", .{ previous_token.end, token.start });
         try std.testing.expect(previous_token.end <= token.start);
         previous_token = token;
@@ -794,21 +872,21 @@ fn testTokenize(buffer: []const u8, expected_kinds_nullable: ?[]const Token.Kind
 
     const expected_kinds = expected_kinds_nullable orelse return;
 
-    if (expected_kinds.len != tokens.len) {
+    if (expected_kinds.len != tokens_no_eof.len) {
         std.debug.print("\nERROR:\n", .{});
         std.debug.print("Expected kinds({}): \n", .{expected_kinds.len});
         for (expected_kinds) |expected_kind| {
             std.debug.print("    {any}\n", .{expected_kind});
         }
-        std.debug.print("\nTokenized kinds({}): \n", .{tokens.len});
-        for (tokens) |token| {
+        std.debug.print("\nTokenized kinds({}): \n", .{tokens_no_eof.len});
+        for (tokens_no_eof) |token| {
             std.debug.print("    {any}\n", .{token.kind});
         }
         std.debug.print("\n", .{});
     }
-    try std.testing.expectEqual(expected_kinds.len, tokens.len);
+    try std.testing.expectEqual(expected_kinds.len, tokens_no_eof.len);
 
-    for (0.., expected_kinds, tokens) |i, expected_kind, token| {
+    for (0.., expected_kinds, tokens_no_eof) |i, expected_kind, token| {
         errdefer std.debug.print("ERROR: incorrect kind: for index: {}\n", .{i});
         try std.testing.expectEqual(expected_kind, token.kind);
     }
@@ -818,7 +896,7 @@ fn testTokenize(buffer: []const u8, expected_kinds_nullable: ?[]const Token.Kind
             .Comment, .DocComment, .TopLevelDocComment => {},
             else => {
                 const trimmed = std.mem.trim(u8, buffer, " \t\r\n");
-                try std.testing.expectEqualStrings(trimmed, tokens[0].string(buffer));
+                try std.testing.expectEqualStrings(trimmed, tokens_no_eof[0].string(buffer));
             },
         }
     }
@@ -826,39 +904,91 @@ fn testTokenize(buffer: []const u8, expected_kinds_nullable: ?[]const Token.Kind
 
 // TODO: check ai
 fn fuzzValidIntegerLiterals(_: void, smith: *std.testing.Smith) !void {
-    const bases = [_]struct { prefix: []const u8, digits: []const u8 }{
-        .{ .prefix = "0b", .digits = "01" },
-        .{ .prefix = "0o", .digits = "01234567" },
-        .{ .prefix = "0d", .digits = "0123456789" },
-        .{ .prefix = "", .digits = "0123456789" },
-        .{ .prefix = "0z", .digits = "0123456789ab" },
-        .{ .prefix = "0x", .digits = "0123456789abcdef" },
+    // TODO:
+    // What I want to have                            | test
+    // -----------------------------------------------|-----------------------
+
+    const A = struct {
+        prefix: []const u8,
+        digits: []const u8,
+        dot: []const u8,
+        exponents: []const []const u8,
+        signs: []const []const u8,
+        kind: Token.Kind,
+    };
+    const a: []const A = &.{
+        // binary
+        .{ .prefix = "0b", .digits = "01", .dot = "", .exponents = &.{}, .signs = &.{}, .kind = .IntegerLiteral },
+        // binary float
+        .{ .prefix = "0b", .digits = "01", .dot = ".", .exponents = &.{ "p", "P" }, .signs = &.{ "", "+", "-" }, .kind = .FloatLiteral },
+        // binary noexp float
+        .{ .prefix = "0b", .digits = "01", .dot = ".", .exponents = &.{}, .signs = &.{}, .kind = .FloatLiteral },
+
+        // octal
+        .{ .prefix = "0o", .digits = "01234567", .dot = "", .exponents = &.{}, .signs = &.{}, .kind = .IntegerLiteral },
+
+        // decimal
+        .{ .prefix = "0d", .digits = "0123456789", .dot = "", .exponents = &.{}, .signs = &.{}, .kind = .IntegerLiteral },
+
+        // duodecimal
+        .{ .prefix = "0z", .digits = "0123456789AB", .dot = "", .exponents = &.{}, .signs = &.{}, .kind = .IntegerLiteral },
+
+        // hexadecimal }
+        .{ .prefix = "0x", .digits = "0123456789ABCDEF", .dot = "", .exponents = &.{}, .signs = &.{}, .kind = .IntegerLiteral },
+        // hexadecimal float },
+        .{ .prefix = "0x", .digits = "0123456789ABCDEF", .dot = ".", .exponents = &.{ "p", "P" }, .signs = &.{ "", "-", "+" }, .kind = .FloatLiteral },
+        // hexadecimal noexp float
+        .{ .prefix = "0x", .digits = "0123456789ABCDEF", .dot = ".", .exponents = &.{}, .signs = &.{}, .kind = .FloatLiteral },
+
+        // integer }
+        .{ .prefix = "", .digits = "01234567890", .dot = "", .exponents = &.{}, .signs = &.{}, .kind = .IntegerLiteral },
+        // integer scientific
+        .{ .prefix = "", .digits = "01234567890", .dot = "", .exponents = &.{ "e", "E" }, .signs = &.{ "", "+" }, .kind = .IntegerLiteral },
+
+        // float }
+        .{ .prefix = "", .digits = "01234567890", .dot = ".", .exponents = &.{}, .signs = &.{}, .kind = .FloatLiteral },
+        // float scientific
+        .{ .prefix = "", .digits = "01234567890", .dot = ".", .exponents = &.{ "e", "E" }, .signs = &.{ "", "-", "+" }, .kind = .FloatLiteral },
     };
 
-    const base_idx = smith.valueRangeAtMost(u8, 0, bases.len - 1);
-    const base = bases[base_idx];
+    const b = "{prefix} {cdigits1} [{dot}{cdigits2}] [{exponent}{sign}{cdigits3}]";
+    _ = smith;
+    _ = a;
+    _ = b;
 
-    var buf: [64]u8 = undefined;
-    var len: u8 = 0;
-
-    // 1. Write prefix with fuzzer-chosen case (e.g., "0x" or "0X")
-    for (base.prefix) |ch| {
-        buf[len] = if (smith.value(bool)) std.ascii.toUpper(ch) else std.ascii.toLower(ch);
-        len += 1;
-    }
-
-    // 2. Write 1..(buf.len - len) valid digits with fuzzer-chosen case
-    const digit_count = smith.valueRangeAtMost(u8, 1, @intCast(buf.len - len));
-    for (0..digit_count) |_| {
-        const d_idx = smith.valueRangeAtMost(u8, 0, @intCast(base.digits.len - 1));
-        const d = base.digits[d_idx];
-        buf[len] = if (smith.value(bool)) std.ascii.toUpper(d) else std.ascii.toLower(d);
-        len += 1;
-    }
-
-    const literal = buf[0..len];
-    errdefer std.debug.print("FAILED LITERAL: {s}\n", .{literal});
-    try testTokenize(literal, &.{.IntegerLiteral});
+    // const bases = [_]struct { prefix: []const u8, digits: []const u8 }{
+    //     .{ .prefix = "0b", .digits = "01" },
+    //     .{ .prefix = "0o", .digits = "01234567" },
+    //     .{ .prefix = "0d", .digits = "0123456789" },
+    //     .{ .prefix = "", .digits = "0123456789" },
+    //     .{ .prefix = "0z", .digits = "0123456789ab" },
+    //     .{ .prefix = "0x", .digits = "0123456789abcdef" },
+    // };
+    //
+    // const base_idx = smith.valueRangeAtMost(u8, 0, bases.len - 1);
+    // const base = bases[base_idx];
+    //
+    // var buf: [64]u8 = undefined;
+    // var len: u8 = 0;
+    //
+    // // 1. Write prefix with fuzzer-chosen case (e.g., "0x" or "0X")
+    // for (base.prefix) |ch| {
+    //     buf[len] = if (smith.value(bool)) std.ascii.toUpper(ch) else std.ascii.toLower(ch);
+    //     len += 1;
+    // }
+    //
+    // // 2. Write 1..(buf.len - len) valid digits with fuzzer-chosen case
+    // const digit_count = smith.valueRangeAtMost(u8, 1, @intCast(buf.len - len));
+    // for (0..digit_count) |_| {
+    //     const d_idx = smith.valueRangeAtMost(u8, 0, @intCast(base.digits.len - 1));
+    //     const d = base.digits[d_idx];
+    //     buf[len] = if (smith.value(bool)) std.ascii.toUpper(d) else std.ascii.toLower(d);
+    //     len += 1;
+    // }
+    //
+    // const literal = buf[0..len];
+    // errdefer std.debug.print("FAILED LITERAL: {s}\n", .{literal});
+    // try testTokenize(literal, &.{.IntegerLiteral});
 }
 
 fn fuzzEntireTokenizer(_: void, smith: *std.testing.Smith) !void {

@@ -4,7 +4,7 @@ const Token = @import("token.zig");
 const Node = @import("node.zig");
 const Declaration = @import("declaration.zig");
 
-const File = @This();
+const Unit = @This();
 
 allocator: std.mem.Allocator,
 
@@ -13,7 +13,7 @@ buffer: []const u8,
 tokens: Token.Tokens = .empty,
 ast: std.ArrayList(Node) = .empty,
 
-pub fn init(io: std.Io, dir: std.Io.Dir, allocator: std.mem.Allocator, file_path: []const u8) !File {
+pub fn init(io: std.Io, dir: std.Io.Dir, allocator: std.mem.Allocator, file_path: []const u8) !Unit {
     return .{
         .allocator = allocator,
         .path = file_path,
@@ -21,7 +21,7 @@ pub fn init(io: std.Io, dir: std.Io.Dir, allocator: std.mem.Allocator, file_path
     };
 }
 
-pub fn initFromBuffer(allocator: std.mem.Allocator, path: []const u8, source: []const u8) !File {
+pub fn initFromBuffer(allocator: std.mem.Allocator, path: []const u8, source: []const u8) !Unit {
     return .{
         .allocator = allocator,
         .path = path,
@@ -29,8 +29,9 @@ pub fn initFromBuffer(allocator: std.mem.Allocator, path: []const u8, source: []
     };
 }
 
-pub fn deinit(self: *const File) void {
+pub fn deinit(self: *Unit) void {
     self.allocator.free(self.buffer);
+    self.tokens.deinit(self.allocator);
 }
 
 pub fn getLine(buffer: []const u8, line_start: usize, default: usize) []const u8 {
@@ -38,7 +39,7 @@ pub fn getLine(buffer: []const u8, line_start: usize, default: usize) []const u8
     return buffer[line_start..line_end];
 }
 
-test "No memory leaks" {
+test "Simple" {
     const io = std.testing.io;
     const allocator = std.testing.allocator;
 
@@ -51,7 +52,7 @@ test "No memory leaks" {
         .data = test_content,
     });
 
-    const file = try File.init(io, tmp.dir, allocator, "test.zig");
+    var file = try Unit.init(io, tmp.dir, allocator, "test.zig");
     defer file.deinit();
 
     try std.testing.expectEqualStrings(test_content, file.buffer);
@@ -60,7 +61,7 @@ test "No memory leaks" {
 test "Get Line" {
     const src = "first line\nsecond line\nthird line";
 
-    try std.testing.expectEqualStrings("first line", File.getLine(src, 0, src.len));
-    try std.testing.expectEqualStrings("second line", File.getLine(src, 11, src.len));
-    try std.testing.expectEqualStrings("third line", File.getLine(src, 23, src.len));
+    try std.testing.expectEqualStrings("first line", Unit.getLine(src, 0, src.len));
+    try std.testing.expectEqualStrings("second line", Unit.getLine(src, 11, src.len));
+    try std.testing.expectEqualStrings("third line", Unit.getLine(src, 23, src.len));
 }

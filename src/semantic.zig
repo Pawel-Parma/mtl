@@ -1,7 +1,7 @@
 const std = @import("std");
 
 const Printer = @import("printer.zig");
-const File = @import("file.zig");
+const Unit = @import("unit.zig");
 const Token = @import("token.zig");
 const Node = @import("node.zig");
 const Declaration = @import("declaration.zig");
@@ -11,7 +11,7 @@ const Builtin = @import("builtin.zig");
 const Semantic = @This();
 allocator: std.mem.Allocator,
 printer: Printer,
-file: File,
+unit: Unit,
 lazy_analysis: bool,
 lazy_visited: std.StringArrayHashMapUnmanaged(void),
 
@@ -24,11 +24,11 @@ pub const Error = error{
     SemanticAnalysisFailed,
 } || std.mem.Allocator.Error;
 
-pub fn init(allocator: std.mem.Allocator, printer: Printer, file: File) !Semantic {
+pub fn init(allocator: std.mem.Allocator, printer: Printer, unit: Unit) !Semantic {
     return .{
         .allocator = allocator,
         .printer = printer,
-        .file = file,
+        .unit = unit,
         .lazy_analysis = false,
         .lazy_visited = .empty,
         .selected = 0,
@@ -79,15 +79,15 @@ fn advanceWithChildren(self: *Semantic) void {
 }
 
 inline fn peek(self: *Semantic) Node {
-    return self.file.ast.items[self.selected];
+    return self.unit.ast.items[self.selected];
 }
 
 inline fn get(self: *Semantic, node_index: u32) Node {
-    return self.file.ast.items[node_index];
+    return self.unit.ast.items[node_index];
 }
 
 inline fn isIndexAtEnd(self: *Semantic, token_index: u32) bool {
-    return token_index >= self.file.ast.items.len;
+    return token_index >= self.unit.ast.items.len;
 }
 
 inline fn isAtEnd(self: *Semantic) bool {
@@ -210,7 +210,7 @@ fn declarationNode(self: *Semantic, comptime is_public: bool) !void {
     self.advance();
 
     const identifier_index = self.selected;
-    const identifier_name = self.peek().string(self.file);
+    const identifier_name = self.peek().string(self.unit);
     self.advance();
     if (Declaration.Type.isPrimitive(identifier_name)) {
         return self.reportError("Cannot declare variable '{s}', shadows primitive type\n", .{identifier_name});
@@ -235,7 +235,7 @@ fn declarationNode(self: *Semantic, comptime is_public: bool) !void {
     }
 
     var current_scope = self.getCurrentScope();
-    const kind: Declaration.Kind = switch (declaration.token(self.file).?.kind) {
+    const kind: Declaration.Kind = switch (declaration.token(self.unit).?.kind) {
         .Const => if (is_public) .PubConst else .Const,
         .Var => if (is_public) .PubVar else .Var,
         else => unreachable,
@@ -285,7 +285,7 @@ fn inferType(self: *Semantic, node_index: u32) Error!Declaration.Type {
             };
         },
         .Identifier => {
-            const node_name = node.string(self.file);
+            const node_name = node.string(self.unit);
             if (Declaration.Type.isPrimitive(node_name)) {
                 return .Type;
             }
@@ -311,7 +311,7 @@ fn inferType(self: *Semantic, node_index: u32) Error!Declaration.Type {
         },
         .Builtin => {
             const identifier = self.get(node_index + 1);
-            const identifier_name = identifier.string(self.file);
+            const identifier_name = identifier.string(self.unit);
             const builtin = Builtin.lookup(identifier_name) orelse {
                 return self.reportError("Builtin {any} does not exist\n", .{identifier_name});
             };
@@ -388,7 +388,7 @@ fn resolveTypeIdentifier(self: *Semantic, node_index: u32) !?Declaration.Type {
             //     }
             // }
             //
-            const node_name = node.string(self.file);
+            const node_name = node.string(self.unit);
             if (Declaration.Type.lookup(node_name)) |t| {
                 return t;
             } else if (self.getPtrIfInScope(node_name)) |declaration| {
@@ -433,10 +433,10 @@ fn functionNode(self: *Semantic, is_public: bool) !void {
     const kind: Declaration.Kind = if (is_public) .PubFn else .Fn;
     const node_index = self.selected;
     self.advance();
-    const node_name = self.peek().string(self.file);
+    const node_name = self.peek().string(self.unit);
     self.advance();
     self.advanceWithChildren();
-    const symbol_type = Declaration.Type.lookup(self.peek().string(self.file)) orelse .NotAnalized;
+    const symbol_type = Declaration.Type.lookup(self.peek().string(self.unit)) orelse .NotAnalized;
     self.advance();
     self.advanceWithChildren();
     var current_scope = self.getCurrentScope();
@@ -473,7 +473,7 @@ fn startAnalysisFromMain(self: *Semantic) !void {
         return self.reportError("Function main cannot take arguments\n", .{});
     }
     const main_allowed_return_types = .{ "void", "u8" };
-    const main_return_type = self.get(main_index + 3).string(self.file);
+    const main_return_type = self.get(main_index + 3).string(self.unit);
     var is_one_of_allowed_return_types = false;
     inline for (main_allowed_return_types) |t| {
         if (std.mem.eql(u8, main_return_type, t)) {
@@ -531,7 +531,7 @@ fn callNode(self: *Semantic, required_type: ?Declaration.Type) !Declaration.Type
     self.advance();
     const function_indentifier = self.peek();
     self.advance();
-    const function_name = function_indentifier.string(self.file);
+    const function_name = function_indentifier.string(self.unit);
     const declaration = self.getPtrIfInScope(function_name) orelse {
         return self.reportError("Undefined function '{s}'\n", .{function_name});
     };
@@ -543,7 +543,7 @@ fn callNode(self: *Semantic, required_type: ?Declaration.Type) !Declaration.Type
     const function_index = declaration.node_index.?;
     const function_type_index = function_index + 2 + self.toAdvanceWithChildren(function_index + 2);
     const function_type_identifier = self.get(function_type_index);
-    const function_type = Declaration.Type.lookup(function_type_identifier.string(self.file)) orelse {
+    const function_type = Declaration.Type.lookup(function_type_identifier.string(self.unit)) orelse {
         return self.reportError("{any} is not a primitive type\n", .{function_type_identifier});
     };
     if (required_type != null and !function_type.equals(required_type.?)) {
@@ -567,12 +567,12 @@ fn callNode(self: *Semantic, required_type: ?Declaration.Type) !Declaration.Type
     var j: u32 = 1;
     while (i < arguments.children * 3) {
         const parameter_identifier = self.get(parameters_index + i + 1);
-        const parameter_name = parameter_identifier.string(self.file);
+        const parameter_name = parameter_identifier.string(self.unit);
         if (self.global_scope.contains(parameter_name)) {
             return self.reportError("Cannot declare variable '{s}', shadows declaration\n", .{parameter_name});
         }
         const parameter_identifier_type = self.get(parameters_index + i + 2);
-        const parameter_type = Declaration.Type.lookup(parameter_identifier_type.string(self.file)) orelse {
+        const parameter_type = Declaration.Type.lookup(parameter_identifier_type.string(self.unit)) orelse {
             return self.reportError("{any} is not a primitive type\n", .{parameter_identifier_type});
         };
         const argument_type = try self.inferType(arguments_index + j + 1);
@@ -629,7 +629,7 @@ fn checkScopeVarUsage(self: *Semantic, is_function_scope: bool) !void {
 fn mutationNode(self: *Semantic) !void {
     self.advance();
     const identifier_node = self.peek();
-    const identifier_name = identifier_node.string(self.file);
+    const identifier_name = identifier_node.string(self.unit);
     self.advance();
     const identifier_declaration = self.getPtrIfInScope(identifier_name) orelse {
         return self.reportError("Undefined identifier '{s}'\n", .{identifier_name});
@@ -677,7 +677,7 @@ fn builtinNode(self: *Semantic) !void {
     self.advance();
     const identifier = self.peek();
     self.advance();
-    const identifier_name = identifier.string(self.file);
+    const identifier_name = identifier.string(self.unit);
     const builtin = Builtin.lookup(identifier_name) orelse {
         return self.reportError("Builtin {any} does not exist\n", .{identifier_name});
     };

@@ -1,6 +1,6 @@
 const std = @import("std");
 
-const File = @import("file.zig");
+const Unit = @import("unit.zig");
 const Options = @import("args.zig").Options;
 const Token = @import("token.zig");
 const Node = @import("node.zig");
@@ -173,7 +173,7 @@ fn printErrorUnderline(self: *Printer, column: usize, token: Token, line: []cons
 pub fn printSourceLine2(
     self: *Printer,
     msg: []const u8,
-    file: File,
+    file: Unit,
     token_: Token,
     offset_token: bool,
 ) void {
@@ -208,14 +208,14 @@ pub fn printSourceLine2(
 
     const prev_line = blk: {
         if (prev_line_number != err_line_number) {
-            break :blk File.getLine(file.buffer, prev_line_start, file.buffer.len);
+            break :blk Unit.getLine(file.buffer, prev_line_start, file.buffer.len);
         }
         break :blk "";
     };
-    const err_line = File.getLine(file.buffer, err_line_start, file.buffer.len);
+    const err_line = Unit.getLine(file.buffer, err_line_start, file.buffer.len);
     const next_line = blk: {
         if (next_line_number != err_line_number) {
-            break :blk File.getLine(file.buffer, next_line_start, file.buffer.len);
+            break :blk Unit.getLine(file.buffer, next_line_start, file.buffer.len);
         }
         break :blk "";
     };
@@ -250,7 +250,7 @@ pub fn printSourceLine(
     self: *Printer,
     comptime fmt: []const u8,
     args: anytype,
-    file: File,
+    unit: Unit,
     token_: Token,
     offset_token: bool,
 ) void {
@@ -261,12 +261,12 @@ pub fn printSourceLine(
     else
         std.fmt.bufPrint(&buf, resolveColorFmt(fmt, true), args) catch unreachable;
 
-    self.printSourceLine2(message, file, token_, offset_token);
+    self.printSourceLine2(message, unit, token_, offset_token);
 }
 
-pub fn printDiagnostics(self: *Printer, file: File, diagnostics: []const Diagnostic) void {
+pub fn printDiagnostics(self: *Printer, unit: Unit, diagnostics: []const Diagnostic) void {
     for (diagnostics) |diag| {
-        self.printSourceLine2(diag.message, file, diag.token, diag.offset);
+        self.printSourceLine2(diag.message, unit, diag.token, diag.offset);
     }
 }
 
@@ -400,11 +400,11 @@ pub fn printTokens(self: *const Printer, buffer: []const u8, tokens: Token.Token
     self.flush();
 }
 
-pub fn printAst(self: *const Printer, allocator: std.mem.Allocator, file: File) void {
-    self.printColor("\n=== AST (<Yellow:{d}>) ===\n", .{file.ast.items.len});
+pub fn printAst(self: *const Printer, allocator: std.mem.Allocator, unit: Unit) void {
+    self.printColor("\n=== AST (<Yellow:{d}>) ===\n", .{unit.ast.items.len});
     var depth_time: std.ArrayList(usize) = .empty;
     defer depth_time.deinit(allocator);
-    for (file.ast.items) |node| {
+    for (unit.ast.items) |node| {
         for (depth_time.items, 0..) |remaining, i| {
             if (depth_time.items.len - 1 == i) {
                 self.printString(if (remaining > 1) "├─" else "└─");
@@ -417,10 +417,10 @@ pub fn printAst(self: *const Printer, allocator: std.mem.Allocator, file: File) 
         self.printColor(" (children=<Yellow:{d}>) (token_index=", .{node.children});
         const token_index_color_code: Printer.Ansi.Code = if (node.token_index) |_| .Yellow else .Red;
         self.printCode(token_index_color_code, "{?d}", .{node.token_index});
-        if (node.token(file)) |token| {
+        if (node.token(unit)) |token| {
             self.printColor(") (token.kind=<Cyan:{any}>) (token_string=<Green:\"{s}\">", .{
                 token.kind,
-                token.string(file.buffer),
+                token.string(unit.buffer),
             });
         }
         self.printString(")\n");
@@ -439,13 +439,13 @@ pub fn printAst(self: *const Printer, allocator: std.mem.Allocator, file: File) 
     self.flush();
 }
 
-pub fn printScopes(self: *const Printer, file: File, semantic: *Semantic) void {
+pub fn printScopes(self: *const Printer, unit: Unit, semantic: *Semantic) void {
     self.printColor("\n=== SCOPES (<Yellow:{d}>) ===\n", .{semantic.all_scopes.items.len + 1});
-    self.printColor(" Scope <Yellow:global> {s}:\n", .{file.path});
-    self.printScope(file.allocator, semantic.global_scope);
+    self.printColor(" Scope <Yellow:global> {s}:\n", .{unit.path});
+    self.printScope(unit.allocator, semantic.global_scope);
     for (semantic.all_scopes.items, 0..) |scope, i| {
         self.printColor(" Scope <Yellow:{d}>:\n", .{i});
-        self.printScope(file.allocator, scope);
+        self.printScope(unit.allocator, scope);
     }
     self.printString("=== SCOPES END ===\n\n");
     self.flush();

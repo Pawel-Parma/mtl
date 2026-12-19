@@ -1,7 +1,7 @@
 const std = @import("std");
 
 const Args = @import("args.zig");
-const File = @import("file.zig");
+const Unit = @import("unit.zig");
 const Printer = @import("printer.zig");
 
 const Tokenizer = @import("tokenizer.zig");
@@ -12,39 +12,37 @@ const Compiler = @This();
 
 allocator: std.mem.Allocator,
 printer: Printer,
-args: Args,
-file: File,
+args: *const Args,
+unit: *Unit,
 
-pub fn init(allocator: std.mem.Allocator, printer: Printer, args: Args, file: File) Compiler {
+pub fn init(allocator: std.mem.Allocator, printer: Printer, args: *const Args, unit: *Unit) Compiler {
     return .{
         .allocator = allocator,
         .printer = printer,
         .args = args,
-        .file = file,
+        .unit = unit,
     };
 }
 
 pub fn compile(self: *Compiler) !void {
-    var tokenizer = Tokenizer.init(self.allocator, self.file.buffer);
-    defer tokenizer.deinit();
-    try tokenizer.tokenize();
-    self.file.tokens = tokenizer.tokens;
+    var tokenizer = Tokenizer.init(self.unit.buffer);
+    self.unit.tokens = try tokenizer.tokenize(self.allocator);
     if (self.args.options.debug) {
-        self.printer.printTokens(self.file.buffer, tokenizer.tokens);
+        self.printer.printTokens(self.unit.buffer, self.unit.tokens);
     }
 
-    var parser = Parser.init(self.allocator, self.file);
-    errdefer self.printer.printDiagnostics(self.file, parser.diagnostics.items);
+    var parser = Parser.init(self.allocator, self.unit.*);
+    errdefer self.printer.printDiagnostics(self.unit.*, parser.diagnostics.items);
     try parser.parse();
-    self.file.ast = parser.ast;
+    self.unit.ast = parser.ast;
     if (self.args.options.debug) {
-        self.printer.printAst(self.allocator, self.file);
+        self.printer.printAst(self.allocator, self.unit.*);
     }
 
-    var semantic = try Semantic.init(self.allocator, self.printer, self.file);
+    var semantic = try Semantic.init(self.allocator, self.printer, self.unit.*);
     try semantic.analyze();
     if (self.args.options.debug) {
-        self.printer.printScopes(self.file, &semantic);
+        self.printer.printScopes(self.unit.*, &semantic);
     }
 }
 
@@ -70,7 +68,7 @@ test "Compiles Valid Source Code" {
         \\  _ = x2;
         \\ }
     ;
-    var file = try File.initFromBuffer(allocator, "does not exist", src);
+    var file = try Unit.initFromBuffer(allocator, "does not exist", src);
     defer file.deinit();
 
     var args = try Args.initFromSlice(allocator, &.{""});
@@ -79,6 +77,6 @@ test "Compiles Valid Source Code" {
     var discarding_writer = std.Io.Writer.Discarding.init(&buffer);
     const printer = Printer.init(io, &discarding_writer.writer);
 
-    var compiler = Compiler.init(allocator, printer, args, file);
+    var compiler = Compiler.init(allocator, printer, &args, &file);
     try compiler.compile();
 }

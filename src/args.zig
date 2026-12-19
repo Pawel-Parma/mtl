@@ -42,17 +42,30 @@ pub fn init(allocator: std.mem.Allocator, raw_args: std.process.Args) !Args {
 }
 
 pub fn initFromSlice(allocator: std.mem.Allocator, args: []const [:0]const u8) !Args {
+    const args_dupe = try allocator.dupe([:0]const u8, args);
     return .{
         .allocator = allocator,
         .options = .default,
-        .args = try allocator.dupe([:0]const u8, args),
-        .args_map = try createArgsMap(allocator, args),
+        .args = args_dupe,
+        .args_map = try createArgsMap(allocator, args_dupe),
     };
 }
 
 pub fn deinit(self: *Args) void {
     self.allocator.free(self.args);
     self.args_map.deinit();
+}
+
+fn createArgsMap(allocator: std.mem.Allocator, args: []const [:0]const u8) !std.StringHashMap(?[]const u8) {
+    var map = std.StringHashMap(?[]const u8).init(allocator);
+    for (args[1..]) |arg| {
+        if (std.mem.indexOfScalar(u8, arg, '=')) |i| {
+            try map.put(arg[0..i], arg[(i + 1)..]);
+        } else {
+            try map.put(arg, null);
+        }
+    }
+    return map;
 }
 
 fn contains(self: *const Args, comptime string: []const u8) bool {
@@ -86,18 +99,6 @@ pub fn getMainFilePath(self: *const Args) ?[]const u8 {
         }
     }
     return null;
-}
-
-fn createArgsMap(allocator: std.mem.Allocator, args: []const [:0]const u8) !std.StringHashMap(?[]const u8) {
-    var map = std.StringHashMap(?[]const u8).init(allocator);
-    for (args[1..]) |arg| {
-        if (std.mem.indexOfScalar(u8, arg, '=')) |i| {
-            try map.put(arg[0..i], arg[(i + 1)..]);
-        } else {
-            try map.put(arg, null);
-        }
-    }
-    return map;
 }
 
 test "Version" {

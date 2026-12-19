@@ -1,6 +1,6 @@
 const std = @import("std");
 
-const File = @import("file.zig");
+const Unit = @import("unit.zig");
 const Token = @import("token.zig");
 const Node = @import("node.zig");
 
@@ -8,7 +8,7 @@ const Diagnostic = @import("diagnostic.zig");
 
 const Parser = @This();
 allocator: std.mem.Allocator,
-file: File,
+unit: Unit,
 
 ast: Node.Nodes,
 current: usize,
@@ -18,10 +18,10 @@ pub const Error = error{
     ParsingFailed,
 } || std.mem.Allocator.Error;
 
-pub fn init(allocator: std.mem.Allocator, file: File) Parser {
+pub fn init(allocator: std.mem.Allocator, unit: Unit) Parser {
     return .{
         .allocator = allocator,
-        .file = file,
+        .unit = unit,
         .ast = .empty,
         .current = 0,
         .diagnostics = .empty,
@@ -64,7 +64,7 @@ fn parseStatement(self: *Parser) Error!void {
     };
 }
 inline fn ensureAstCapacity(self: *Parser) !void {
-    try self.ast.ensureTotalCapacity(self.allocator, self.file.tokens.items.len);
+    try self.ast.ensureTotalCapacity(self.allocator, self.unit.tokens.items.len);
 }
 
 inline fn isComment(kind: Token.Kind) bool {
@@ -78,7 +78,7 @@ inline fn index(self: *Parser) usize {
 inline fn nextIndex(self: *Parser) usize {
     // TODO: simplify
     var i = self.current + 1;
-    while (i < self.file.tokens.items.len and isComment(self.file.tokens.items[i].kind)) {
+    while (i < self.unit.tokens.items.len and isComment(self.unit.tokens.items[i].kind)) {
         i += 1;
     }
     return i;
@@ -95,11 +95,11 @@ inline fn advanceGetIndex(self: *Parser) usize {
 }
 
 inline fn peek(self: *Parser) Token {
-    return self.file.tokens.items[self.index()];
+    return self.unit.tokens.items[self.index()];
 }
 
 inline fn peekNext(self: *Parser) Token {
-    return self.file.tokens.items[self.nextIndex()];
+    return self.unit.tokens.items[self.nextIndex()];
 }
 
 inline fn isAtEnd(self: *Parser) bool {
@@ -199,11 +199,11 @@ fn reportMissingSemicolon(self: *Parser, comptime fmt: []const u8, args: anytype
     var idx = self.current;
     while (idx > 0) {
         idx -= 1;
-        if (!isComment(self.file.tokens.items[idx].kind)) {
+        if (!isComment(self.unit.tokens.items[idx].kind)) {
             break;
         }
     }
-    const token = self.file.tokens.items[idx];
+    const token = self.unit.tokens.items[idx];
 
     try self.diagnostics.append(self.allocator, try .init(self.allocator, fmt, args, token, true));
     return Error.ParsingFailed;
@@ -478,7 +478,7 @@ fn parseInfixOrSuffix(self: *Parser, left: []Node) ![]Node {
     const token = self.peek();
     const token_index = self.advanceGetIndex();
     switch (token.kind) {
-        .Plus, .Minus, .Star, .Slash, .Percent, .DoubleEquals, .BangEquals, .GraterThan, .GraterThanEquals, .LesserThan, .LesserThanEquals, .And, .Or, .Xor => {
+        .Plus, .Minus, .Star, .Slash, .Percent, .DoubleEquals, .BangEquals, .GreaterThan, .GreaterThanEquals, .LessThan, .LessThanEquals, .And, .Or, .Xor => {
             const kind: Node.Kind = switch (token.kind) {
                 .Minus => .BinaryMinus,
                 else => Node.Kind.fromTokenKind(token.kind),

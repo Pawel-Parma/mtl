@@ -26,7 +26,6 @@ Todo:
     add basic syntax
     compile and run
     add check if the number can fit inside the type
-    refactor file.zig
     multifile
 
 
@@ -57,6 +56,220 @@ Todo:
     ABI for dependencies (c and zig extensions possible like in python, but in more ways for interpreted and compiled and byte code at once)
     Array List Dict Set StrU8 Will be in std.builtins to inherit from and its current types are syntax sugar on top of std.builtins and future genericsgenerics
 
+INTERESTING IDEA:
+    Donald E. Knuth - [Structured Programming with go to Statements](https://pic.plover.com/knuth-GOTO.pdf)
+```python <!-- bruh -->
+    ...
+    I've become convinced that all 
+    compilers written from now on
+    should be designed to provide all
+    programmers with feedback
+    indicating what parts of their 
+    programs are costing the most
+    ...
+```
+Would be cool to implement it, free places to optimize ig, but probably hard to spot
+    I think gcc xor/or/and clang can have a flag passed to instrument the code and then compile the source code
+    with the information from the running of the instrumented program taken into account.
+    Though when I tried it it didn't do much for me, but the code I tried it was beeing optimized by me for like 2weeks nonstop,
+    so maybe it just couldn't do much. Also running the code with `perf` could be a better option,
+    though then it probably would need to be an opt-in feature. 
+    Clanker said something about:
+        - GHC:   "cost-centres" (-prog -fprof-auto)
+        - Julia: @time @allocated and builtin Progile stdlib, though some of this are just for interfacing with the runtime ig.
+        - Go:    runtime/pprof net/http/prof go [ test -cpuprofile | tool pprof | build -gcflags="-m" ]
+    I know rememberd that jai has some automatic (performence?) instrumentation done as a compiler module (I think interacting with
+    a compiler in such way is a really powerfull feature that I want to add),
+    This could be a good aproach to take eg. allowing the language to be expressive enough for such features to be
+    libraries and not inside the compiler, this would also add the benefit of having a more managable codebase (unix philosophy).
+    This {might work well with}/{remindes me} some of my ideas (that some languages did, and probably did them better, 
+    but I will still try to implement them in my own, becouse that is where the fun comes and I want to do something innovative, 
+    though probably I just reinveted a worse wersion of them) about metaprograming.
+    Currently I 'invented' (rather though I did) some version of #Code from jai 
+    (which I named Block type, and added Expression and Statement types), which kinda combined lambdas and corutines and compile time 
+    ast modifiaction (I want to implement comptime becouse it also is a very powerfull and easy metaprograming facility), as well as
+    I guess some more sophisticated version of proc macros from rust (I don't know much about them, clanker told me that it's just like that becouse both
+    take tokens and output ast to insert into place, if the explanation is wrong blame the clanker) with a type and struct literal expansion
+    best to explain by example in how i imagine it might look
+```zig
+const compiler = @import("compiler");
+const Parser = compiler.Parser;
+const Tokens = compiler.Tokens;
+
+const Color = struct {
+    red: u8,
+    green: u8,
+    blue: u8,
+    alpha: u8,
+
+    // some useful functions for Color
+
+    // literal macros:
+
+    // can take either a parser (with populated tokens) or a string (and tokenize on its own) or a tokens and output tokens for the
+    // parser to parse
+    // populates parser.ast with what ast will be inserted inplace (in this case a type, read more to know why) (if no error)
+    // works at compile time
+    // also type color literal is not the best example and noe even a one anybody would want, 
+    // but I needed non generic one to keep the implementation simple
+    // though it will usualy be used for generic ones such as ArrayList, Set HashMap or smth
+    macro_literal type(parser: *Parser) Parser.Error!void {
+        if parser.peek() == .Hash {
+            parser.advance();
+            // even if errors it is ok, the compiler checks if there was no error and everything was parsed
+            try parser.pushNode(.{ .kind = .TypeExpression, .children = 1 });
+            // the api will change and i dont know how it will look like but it will be something
+            try parser.pushNode(.{ .kind = .Identifier, .children = 0, .someMagicFieldForNow = .ReferenceSelfType });
+            return;
+        }
+        return Parser.Error.NotApplicable;
+        
+    }
+
+    // similar but must result in an expression becouse it is a struct literal
+    // takes tokens becouse it's easier shown on tokens
+    // prevoius example could also take only tokens ig, but wonted to show parser
+    // now that i think about it it could also tak in tokenizer (more related to taking a string)
+    macro_literal struct(tokens: *Tokens) Tokens.Error!Tokens {
+        if tokens.len != 2 {
+            return Parser.Error.NotApplicable;
+        }
+
+        if tokens[0].kind != .Hash or tokens[1].kind != .IntegerLiteral {
+            return Parser.Error.NotApplicable;
+        }
+
+        // #01_23_45_67
+        var vals: [8]u8 = undefined;
+        var i: usize = 0;
+        for char := tokens[1].string() {
+            switch char {
+                '0'...'9', 'a'...'f', 'A'...'F' => {
+                    vals[i] = char;
+                    i += 1;
+                    if i > 8 {
+                        return Tokens.Error.InvalidLiteral;
+                    }
+                },  
+                '_' => {},
+                else => return Tokens.Error.InvalidLiteral,
+            }
+        }
+
+        var new_tokens: Tokens = .empty;
+        // the api will change and i dont know how it will look like but it will be something
+        try new_tokens.append(.{ .kind = .Identifier, .someMagicFieldForNow = .ReferenceSelfType });
+        try new_tokens.append(.{ .kind = .CurlyLeft });
+
+        const fields = @type(Color).fields
+        // I want a reange syntax that is from..[=]to and then has a step somwhere, as I don't know how it will look and need it rn
+        // step is step step so from..[=]to[ step step] 
+        for i, field := 0.. step 2 , fields {
+            try new_tokens.append(.{ .kind = .Dot });
+            try new_tokens.append(.{ .kind = .Identifier, .someMagicFieldForNow = field.name });
+            try new_tokens.append(.{ .kind = .Equals });
+            try new_tokens.append(.{ .kind = .IntegerLiteral, .someMagicFieldForNow = "0x" ++ val[i] + val[i + 1] });
+            try new_tokens.append(.{ .kind = .Comma, });
+        }
+
+        try new_tokens.append(.{ .kind = .CurlyRight  });
+
+        return new_tokens;
+    }
+};
+
+// also performs tokens to ast expansion but has to be called explicitly
+macro foldExpr(parser: *Parser) Parser.Error!void {
+    // does constant folding transformation
+}
+
+// sometimes the tokenizer will not have the tokens the macro want to operate on
+// then the macro can take in the string and tokenize it with adding some of its own rules
+macro exampleSignature(string: []const u8) Parser.Error!void {
+    // does something
+}
+
+
+// brings literals into scope
+using literal Color; 
+// macros that parse literals and are brought to scope will be tried on tokens that are in a place of a type or a value
+// that the parser can't parse, they also would be tried on identifiers which the semantic analysis cannot resolve and also
+// when the value has a defined type but the parser can't parse into a valid expression
+
+// note 2: now i see that this has a lot of amibuity, and maybe this way of automatically calling this macros is kinda bad
+// but i would like some sort of way to create custom literals, i mean using macros explicitly will solve it ig, becouse one could do
+// Color.literal(#12ab32ef) where literal is a macro, though i want to have custom ArrayList, HashMap, Set litreals and not ones 
+// built into the language, then it would allow libraries to add Matrix, Vector, Complex and Quaternion literals offloading it from
+// the compiler into the libraries, I kinda see though why rust only has explicit macro calling, though there are derive macros
+// which kinda patter match, but I don't think I want them
+
+fn main() void {
+    // by any means this is not a valid code 
+    const color1: # =  #12ab32eF;
+    // but it generates into an ast that would be tokenized as if the code was:
+    // const color1: Color = Color{ .red = 0x12, .green = 0xab, .blue = 0x32, .alpha = 0xeF };
+
+    // of course it is be better to write
+    const color2 := #181818FF;
+    
+    // macros can also be invoked explicitly
+    const color2_1: Color.macro_literal.type(#) = Color.macro_literal.struct(#181818FF);
+    // but then it probably better to do Color.{ ... }; then
+
+    // invoking macros explicitly is better when they do something different than being literals
+    // the syntax doesnt support ** but who cares the macro can
+    // also the entire design 
+    const fold := foldExpr(1 + 3 * 4 ** 2);
+    // results in: 
+    // const fold := 49; // 1 + 3 * 4 ** 2 = 1 + 3 * 4 * 4 = 1 + 3 * 16 = 1 + 48 = 49
+
+    // note 2: this kinda shows why rust chose another language for their macros with ! at the end of their call
+    // as when macro calls look the same as normal call one has to parse everything and leave it in a ambigus state in many places
+    // where only after populating variables and functions for scopes one knows if a call is a macro or a function
+    // making it possible to parse the insides of function calls (which then could have function calls or macros inside)
+    // though after the 1st time all the symbols would be resolved so the parser could tell by then, but doing such compilactes the 
+    // compiler design heavily, also it slows it down, this makes it so that full grammatical analysis will be done only when 
+    // all the symbols in the expressions are correctly identified, though I am thinking this can be solved by making it so that macros
+    // have to be called like foldExpr[1 + 3 ** 4], but the another language as its probably done as a preprocessing step and then compiled
+    // into bytecode and run inside the parser ig, this kinda helps with error messages, but to me it seems more of a not wanting to do
+    // full compile time execution like in jai, or even no IO/syscall/eg. one like in zig. 
+
+    // note 3: I don't know how much of this mechanism could be replaced by compiler plugins
+}
+```
+
+metaprograming togheter (I still ant to implement it that way and )
+    WHLOE JUST OCR COPY PASTED citation with surrounding text for context
+    ```
+        There is no doubt that the grail of efficiency leads to abuse. Programmers waste 
+        enormous amounts of time thinking about, 
+        or worrying about, the speed of noncritical 
+        parts of their programs, and these attempts 
+        at efficiency actually have a strong negative 
+        impact when debugging and maintenance are 
+        considered. We should forget about small 
+        efficiencies, say about 97% of the time: premature optimization is the root of all evil. 
+        Yet we should not pass up our opportunities in that critical 3 %. A good programmer 
+        will not be lulled into complacency by such 
+        reasoning, he will be wise to look carefully 
+        at the critical code; but only after that code 
+        has been identified. It is often a mistake to 
+        make a priori judgments about what parts 
+        of a program are really critical, since the 
+        universal experience of programmers who 
+        have been using measurement tools has been 
+        that their intuitive guesses fail. After working with such tools for seven years, I
+        've become convinced that all compilers written 
+        from now on should be designed to provide 
+        all programmers with feedback indicating 
+        what parts of their programs are costing 
+        the most; indeed, this feedback should be 
+        supplied automatically unless it has been 
+        specificMly turned off. 
+        After a programmer knows which parts of 
+        his routines are really important, a transformation like doubling up of loops will be 
+        worthwhile
+    ```
 
 Look deeper at:
     odin
@@ -73,4 +286,5 @@ Info:
     optimized on byte code (meaby could be done by translating to llvm ir giving llvm to optimize and getting back optimized llvm it 
     (if possible) and then turning it to byte code) and be able to run from byte code and be jit compiled and also after compiled so 
     I can destrobute it as byte code (like .jar) and then before running compile it to native or decide to run it and jit and wasm
+
 

@@ -1,5 +1,5 @@
 const std = @import("std");
-const File = @import("file.zig");
+const Unit = @import("unit.zig");
 
 pub const Tokens = std.ArrayList(Token);
 
@@ -40,7 +40,7 @@ pub const Kind = enum {
     Slash,
     Percent,
     Bang,
-    Ampersend,
+    Ampersand,
     Pipe,
     Caret,
 
@@ -49,7 +49,7 @@ pub const Kind = enum {
     StarEquals,
     SlashEquals,
     PercentEquals,
-    AmpersendEquals,
+    AmpersandEquals,
     PipeEquals,
     CaretEquals,
 
@@ -58,13 +58,13 @@ pub const Kind = enum {
     Or,
     Xor,
 
-    GraterThan,
-    LesserThan,
+    GreaterThan,
+    LessThan,
 
     DoubleEquals,
     BangEquals,
-    GraterThanEquals,
-    LesserThanEquals,
+    GreaterThanEquals,
+    LessThanEquals,
 
     ParenLeft,
     ParenRight,
@@ -112,10 +112,10 @@ pub inline fn precedence(self: *const Token) Precedence {
         .Xor => .Xor,
         .And => .And,
         .DoubleEquals, .BangEquals => .Equality,
-        .GraterThan, .GraterThanEquals, .LesserThan, .LesserThanEquals => .Comparison,
+        .GreaterThan, .GreaterThanEquals, .LessThan, .LessThanEquals => .Comparison,
         .Pipe => .BinaryOr,
         .Caret => .BinaryXor,
-        .Ampersend => .BinaryAnd,
+        .Ampersand => .BinaryAnd,
         .Plus, .Minus => .Sum,
         .Star, .Slash, .Percent => .Product,
         .Not, .Bang => .Prefix,
@@ -132,8 +132,8 @@ pub const Associativity = enum {
 pub inline fn associativity(self: *const Token) Associativity {
     return switch (self.kind) {
         .Plus, .Minus, .Star, .Slash, .Percent => .Left,
-        .DoubleEquals, .BangEquals, .GraterThan, .GraterThanEquals, .LesserThan, .LesserThanEquals => .Left,
-        .And, .Ampersend, .Or, .Pipe, .Xor, .Caret => .Left,
+        .DoubleEquals, .BangEquals, .GreaterThan, .GreaterThanEquals, .LessThan, .LessThanEquals => .Left,
+        .And, .Ampersand, .Or, .Pipe, .Xor, .Caret => .Left,
         .Not, .Bang => .Right,
         .ParenLeft => .Left,
         else => unreachable,
@@ -167,11 +167,11 @@ pub fn getCorrespondingKind(char: u8) Token.Kind {
         '/' => .Slash,
         '%' => .Percent,
         '!' => .Bang,
-        '&' => .Ampersend,
+        '&' => .Ampersand,
         '|' => .Pipe,
         '^' => .Caret,
-        '>' => .GraterThan,
-        '<' => .LesserThan,
+        '>' => .GreaterThan,
+        '<' => .LessThan,
         '(' => .ParenLeft,
         ')' => .ParenRight,
         '{' => .CurlyLeft,
@@ -195,11 +195,11 @@ pub fn getCorrespondingKindEquals(char: u8) Token.Kind {
         '/' => .SlashEquals,
         '%' => .PercentEquals,
         '!' => .BangEquals,
-        '&' => .AmpersendEquals,
+        '&' => .AmpersandEquals,
         '|' => .PipeEquals,
         '^' => .CaretEquals,
-        '>' => .GraterThanEquals,
-        '<' => .LesserThanEquals,
+        '>' => .GreaterThanEquals,
+        '<' => .LessThanEquals,
         else => unreachable,
     };
 }
