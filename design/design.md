@@ -135,6 +135,7 @@ const Color = struct {
             return Parser.Error.NotApplicable;
         }
 
+        // TODO: fix currently #1A181818 is tokenized as Hash IntegerLiteral(1) Identifier(A181818)
         if tokens[0].kind != .Hash or tokens[1].kind != .IntegerLiteral {
             return Parser.Error.NotApplicable;
         }

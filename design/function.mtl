@@ -27,6 +27,7 @@
 // - `error!?type`, which indicates that the function return an `error` or an `optional` value of `type`
 
 
+// functions can be overloaded simmilary to odin
 
 
 // Explore:

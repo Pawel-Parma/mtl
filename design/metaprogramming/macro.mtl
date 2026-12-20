@@ -1,0 +1,471 @@
+// somewhat described in design,  TODO: for now this description will be in polish because its part of a email
+
+// Przykład 1. Podstawy
+// Importy
+const compiler   = @import("compiler");
+const MacroError = compiler.MacroError;
+const Tokens     = compiler.Tokens;
+const Tokenizer  = compiler.Tokenizer;
+const Parser     = compiler.Parser;
+const Ast        = compiler.Ast;
+
+// Deklaracja makra:
+pub macro name(inputSignature) outputSignature {
+    // Kod
+    ...
+}
+// Makra mogą mieć modyfikator pub jak jak funkcje, wtedy są dostępne na zewnątrz modułu/struktury
+
+// inputSignature (parametr który mogą przyjąć) jest jednym z:
+//   string: []const u8
+//   tokens: Tokens
+//   Tokenizer: &Tokenizer
+//   Parser: &Parser
+//   Ast: &Ast
+// Typy Tokenizer is Parser to są opaque struktury posiadające implementacje Tokenizatora i Parsera mtl
+// Uwaga 1: Wejście zawiera tylko fragment który został dany do makra, nie reference do parsera używanego przez kompilator
+
+// outputSignature (wyjście) to MacroError?Type gdzie Type jest jednym z:
+//   string: []const u8
+//   tokens: Tokens
+//   Tokenizer: &Tokenizer
+//   Parser: &Parser
+//   Ast: &Ast
+//   Oraz nawet
+//   block: Block
+//   statement: Statement
+//   expression: Expression
+// Gdy wyjście jest nisko przetransformowane e.g. string Tokens,
+// to kompilator wykonuje na nim pozostały pipeline Parsera aż do zamienienia w reprezentację Ast
+// Gdy wyjście to Tokenizer lub Parser to kompilator zakłada że w nim jest rezultat
+
+// Uwaga 2: kompilator sprawdza czy makra skonsumowały całe wejście (poza tymi które przyjmuje string)
+
+// To makro parsuje wyrażenie i zwraca dodane do siebie te samo wyrażenie e.g. expression + expression
+// Uwaga 3: wejście f() zamieni się na f() + f(), czyli f() wykona się dwa razy, dlatego nazwa makra to twice a nie double
+macro twice(parser &Parser) MacroError!&Parser {
+    // Wywołuje funkcję mojego parsera, zwraca ona płaski array Node'ów, bez Node'a Expression otaczającego go
+    const expr = try parser.parseExpressionWithPrecedence(.Lowest);
+    // Dla wejścia 1 + 2 expr to teraz:
+    // kind = .Plus           | children = 2
+    // kind = .IntegerLiteral | children = 0
+    // kind = .IntegerLiteral | children = 0
+
+    try parser.pushNode(.{ .kind = .Expression, .children = 1 });
+    try parser.pushNode(.{ .kind = .Plus, .children = 2});
+    try parser.pushNodes(expr); // Ważne: pushNodes kopiuje expr
+    try parser.pushNodes(expr);
+    // Ast wygląda teraz 
+    // kind = .Expression | children = 1
+    // kind = .Plus       | children = 2
+    // expr node
+    // expr node
+    // W kodzie jest to (expr) + (expr)
+
+    // Zwraca Parser czyli w nim jest Ast do wstawienia
+    return parser;
+
+    // Ast dla wejścia 1 + 2 wygląda:
+    // kind = .Expression | children = 1
+    // kind = .Plus       | children = 2
+    // kind = .Plus           | children = 2
+    // kind = .IntegerLiteral | children = 0
+    // kind = .IntegerLiteral | children = 0
+    // kind = .Plus           | children = 2
+    // kind = .IntegerLiteral | children = 0
+    // kind = .IntegerLiteral | children = 0
+}
+
+pub fn main() void {
+    // Wywołanie makra
+    const result = twice`1 + 2`;
+    // Wynikiem będzie (1 + 2) + (1 + 2)
+    const result = (1 + 2) + (1 + 2);
+
+    // Uwaga 4:
+    // Syntax wywołania makra jest inny by parser mógł odróżnić 
+    // wywołanie funkcji od makra i nie potrzebował do tego analizy semantycznej
+    // Tym innym syntaxem mogło być twice[1 + 2] co wygląda naturalniej 
+    // jednak potem pokaże dlaczego jednak `` jest lepszym wyborem
+
+    // Uwaga 5:
+    // Makra nie muszą zwracać ast które jest wyrażeniem, mogą zwrócić typ Block lub typ Statement
+    //  lub Node'a Scope (reprezentuje {}) i wtedy można je wywołać na miejscu statement'u.
+    name`...`;
+}
+
+// Ten przykład pokazuje kilka zalet systemu makr:
+// 1. Makra są pisane w tym samym języku, można je eksportować i na nich operować .
+// 2. Tutaj jest jeden z dodatków: ze względu na to, że makra są traktowane 
+//    niemal jak funkcje wywoływane w czasie kompilacji można pozwolić makrom na 
+//    wywoływanie innych funkcji oraz na rekursywne wywoływania innych makr 
+//    (makra byłby odpowiedzialne za danie oddzielnego Parsera do wywołanych makr, lub nie)
+//    oraz na inne takie ciekawe interakcje.
+// 2. Makra mogą dostać wejście w różnych reprezentacjach 
+//    co pozwala na użycie kodu kompilatora np. do parsowania wyrażeń,
+//    tym samym użytkownik nie musi pisać ponownie części kompilatora
+//    by zaimplementować to co potrzebuje, a zarazem na napisanie DSL
+//    bez zmagania się z tym że tokenizator mtl tokenizuje w sposób 
+//    który nie jest odnowieni dla zastosowania.
+// 3. Wywołania makr są odróżnialne od wywołań funkcji, co w wielu systemach makr nie jest oczywiste.
+
+// Ten przykład pokazuje też potrzebę pewnego dodatku by makra były podświetlane poprawnie.
+// Podświetlenia w edytorach tekstu robione na kilka sposobów:
+//  - regexp (vim, nvim),
+//  - kod lisp (emacs),
+//  - treesitter (każdy edytor, czasami przez pluginy czasami wbudowane) 
+//    tą opcją obecnie jest podświetlany mtl, działa najszybciej i na wielu rdzeniach,
+//  - lsp (każdy edytor, czasami przez pluginy czasami wbudowane).
+// Zazwyczaj stosuje się system hybrydowy treesitter + lsp, gdzie treesitter podświetla większość syntax'u, 
+// a lsp tylko niektóre rzeczy np. interpolacje zmiennych w string'u itp.
+// Makra mogły by definiować podświetlenia dla wejścia i lsp mógłby to odpowiednio podświetlać. 
+// Szczególnie że makra mogą mieć dowolne wejście, które niekoniecznie jest poprawnym kodem, lub nawet innym językiem.
+// Makra mogły by też mówić żeby części podświetlić innym podświetleniem np. do SQL albo nawet mtl
+
+// Przykład 2. Macro handler
+// Teraz następny ciekawy dodatek.
+
+// Prosta struktura
+const Vec2 = struct {
+    x: f32,
+    y: f32,
+
+    // Tutaj makro jest w strukturze Vec2
+    // Tutaj marko zwraca Expression, upraszcza to API dla użytkownika
+    // A ta transformacja może wydawać się trudna w zaimplementowaniu
+    // ale jest prawie tym samym co gdyby comptime fn zwracał Expression
+    pub macro literal(parser: Parser) MacroError!Expression {
+        try parser.expect("{");
+        const x = try parser.parseExpressionWithPrecedence(.Lowest);
+        try parser.expect(",");
+        const y = try parser.parseExpression(.Lowest);
+        parser.mayExpect(",");
+        try parser.expect("}");
+
+        return Expression{
+            Vec2 {
+                .x = x,
+                .y = y,
+            }
+        };
+    }
+};
+
+// Rejestruje handler dla makra
+using macro Vec2.literal;
+
+fn main() void {
+    // Wywołanie bezpośrednie 
+    const position = Vec2.literal`{10, 20}`;
+
+    // Wywołanie pośrednie
+    const position = `{10, 20}`;
+
+    // Tutaj gdy kompilator widzi ``, wie że w środku jest wejście do makra, teraz dzieje się coś ciekawego
+    // Bo kompilator zostawia te makro nierozwiązane do czasu analizy semantycznej.
+    // Analiza semantyczna w pierwszym etapie zbiera handlery makr, potem wywołuje bezpośrednie makra 
+    // a potem próbuje znaleźć handler dla makr bez bezpośredniego wywołania
+    // szuka go poprzez danie każdemu makru zarejestrowanemu jako handler jako wejście go
+    // kompilator wymaga by tylko jedno makro zparsowało wejście. 
+    // Na początku może wydawać się to dziwne oraz można uznać to za trudne do zrozumienia
+    // w sensie wydaje się, że można zrobić jakieś trudne do zrozumienia zależności jak w preprocessorze do C
+    // jest to możliwe bo można mieć dwa typy Vec2 z dwóch bibliotek i zrobienie ma obu z nich using macro ...
+    // jeden typ może akceptować {10, 20} ale nie {10, 20, } a drugi może mieć na odwrót, jednakże to raczej problem
+    // programisty bo wiadomo że dwa literały dla prawie tego samego typu będą się kłócić i w tym wypadku nie powinno się
+    // ich używać. Może da się znaleźć przypadek gdzie jest coś takiego, ale raczej po prostu będzie błąd od kompilatora
+    // że dwa są w stanie zparsować wejście do makra.
+}
+
+// Przykład 3.
+// To również jest ciekawy dodatek, buduje on na przykładzie 1. i 2.
+// Są to prefix stringi. Ten mechanizm można łatwo rozszerzyć do implementacji prefix stringów
+// Pozwoli to na natywną interpolację stringów, bez dodatkowych wbudowanych funkcji od kompilatora! 
+// Jest to dość ważne ponieważ nawet nowe języki mają problemy ze zrobieniem tego.
+//  - W zig'u najlepszą sposobem jest std.fmt.format("{optional_format_specifier}", .{to_format}); typ jest zazwyczaj opcjonalny 
+//    lecz w niektórych przypadkach trzeba go podać np gdy jest to u8 może być to 'c' (character) lub 'd' (integer) itd.
+//    zig też ma wbudowane formatowanie struktur, które można zastąpić własnym gdy struktura ma metodę format
+//  - W jai jest podobnie jak w zig'u tylko jest % zamiast {}, i też można go pozostawić pustym
+//  - Rust ma interpolację oraz trochę podobne makra jednakże na końcu makra do interpolacji wywołuje funkcję wbudowaną kompilatora
+//  - W JS by się niby dało bo jest to język interpretowany i ma funkcję eval, ale mimo to jest jako feature języka
+//  - Inne języki programowania z funkcją eval też potrafią to zaimplementować w ten sam sposób co JavaScript
+
+// Definicja prefix string makra
+// Syntax jest jeszcze do zmienienia 
+// Makro definiuje prefix dispatch'u 
+// String tutaj nie zawiera prefix'u
+macro string prefix "f" fString(string: []const u8) MacroError!Expression {
+    // Jakaś funkcja do parsowania 
+    // Taka co szuka par {} i traktuje {{ jako {
+    // I zamienia f"" to w np. 
+    // std.fmt.format("{optional_format_specifier}", .{to_format});
+}
+
+
+// Rejestracja handler'a do prefix stringów
+using macro string prefix fString;
+// Kompilator sprawdza czy nie zostały zarejestrowane handlery z tym samym prefixem
+
+fn main() void {
+    // Jakieś zmienne do formatowania
+    const numerator = 12.6;
+    const denominator  = 3.0;
+
+
+    // Wywołanie bezpośrednie
+    const message = fString`{numerator}/{denominator} = {numerator/denominator}`;
+    // Wywołanie z prefixem
+    const message = f"{numerator}/{denominator} = {numerator/denominator}";
+    // Wynikiem jest
+    const message = std.fmt.format("{}/{} = {}", .{numerator, denominator, numerator/denominator});
+
+    // Tutaj można nawet zrobić ciekawsze formatowanie jak w Pythonie typu
+    const message = f"{numerator/denominator = :.3}";
+    // Wynikiem jest (zig ma specyfikatory formatów typu :.3f nie ma jednak = )
+    const message = std.fmt.format("numerator/denominator = {:.3}", .{numerator/denominator});
+
+    // bardzo podobny syntax do poprzedniego, dodaje się prefix ale ktoś be powiedział, że
+    // można zrobić makro o nazwie 'f' i wywoływać to jako f`...`, to prawie jest to samo
+    // jednakże w "" escape sequence są uznawane \n => newline etc., a w `` nie są, no prawie nie są
+    //  nie wspomniałem o tym ale warto bo jeden jest \` -> ` gdyby makro potrzebowało ` w środku
+    //  fajnie by było gdyby \\ -> \\, ale nie wiem jeszcze bo załóżmy przypadek `\`, tutaj jest potrzebny 
+    //  mądrzejszy parser, bo musi zobaczyć że \` to nie escape sequence tylko \ i koniec wejścia do makra
+    //  nie wiem czy da się to zrobić.
+    // Ogólnie to moim zdaniem bardo użyteczny dodatek.
+    // W ten sposób można zaimplementować f-stringi ale też inne jak np.:
+    //  - c - by null terminować
+    //  - u/u8/u16/... - Unicode
+    //  - sql - bardziej by użyć highlight feature, może DRM jakiś to będzie potrzebował, 
+    //          ale tu lepszym jest chyba użycie makra bezpośrednio - sql`...`
+    //  - r - ignorują escape sequence (\r)
+    //  - v - version string
+    //  - itd.
+}
+
+
+// Uwaga: Po przykładach 2. i 3. widać czemu wywoływanie makr jest przez `` a nie []
+
+
+// Przykład 4. Literały typów i wartości struktur
+// To powód przez który zacząłem myśleć o dodaniu makr do języka, konkretnie literał ArrayList.
+// Pierwsze pomysły nie były najlepsze, ale po czasie wyszło to co jest, głównie dlatego, że
+// zauważyłem że mechanizm do literałów można zgeneralizować, potem znalazłem podobne systemy makr 
+// w innych językach i skonsolidowałem go do dość dobrego i moim zdaniem najlepszego systemu 
+// (pewnie dlatego, że jest on teoretycznym, dopiero okaże się jak go zaimplementuje).
+// Po generalizacji i konsolidacji dopiero udało mi się wymyślić sposób znalezienia ich granic (bo nie mają granic). 
+
+// Tutaj wrócimy do kodu z przykładu 2. 
+// Mógłbym użyć przykładu na typie ArrayList
+// Albo nawet na Vec2, ale dla prostoty zrobię coś innego
+const Color = struct {
+    r: u8,
+    g: u8,
+    b: u8,
+    a: u8,
+
+    // Deklaracja literału typu 
+    pub macro literal type(parser: *Parser) MacroError!TypeExpression {
+        try parser.expect(.Hash);
+        // Nie muszę sprawdzać czy jest coś jeszcze w parserze do zparsowania kompilator sprawdzi to za mnie
+
+        // Zwraca Color jako typ
+        return TypeExpression{ Color };
+        
+        // Tak literałem typu Color jest po prostu '#', nie jest to dobry pomysł,
+        //  ale potrzebuje prosty przykład
+    }
+
+    // Deklaracja literału wartości
+    // wejściem jest string ponieważ 12aa12 jest tonizowane jako IntegerLiteral("12") Identifier("aa12")
+    pub macro literal value(string: []const u8) MacroError!Expression {
+        // Sprawdzanie warunków do lepszych wiadomości błędu
+        if (string.length == 0) {
+            return MacroError.NotApplicable;
+        }
+        
+        // Sprawdzanie warunków do lepszych wiadomości błędu oraz ułatwienia parsowania
+        if string[0] == '#' and string.length != 9 and string.length != 7 {
+            return Tokens.Error.InvalidLiteral;
+        }
+        
+        // Pewnie dałoby się lepiej, np by mieć '_' jako separatory, ale nie o to tu chodzi
+        const r = try std.fmt.parseInt(string[1..=2], .base = 16);
+        const g = try std.fmt.parseInt(string[3..=4], .base = 16);
+        const b = try std.fmt.parseInt(string[5..=6], .base = 16);
+        // gdy nie ma alpha można dać 255.
+        const a = if string.length == 9 then std.fmt.parseInt(string[7..=8], .base = 16) else 255;
+
+        return Expression{ 
+            Color {
+                .r = r,
+                .g = g,
+                .b = b,
+                .a = a,
+            }
+        };
+    }
+};
+
+// Rejestracja handler'ów typów i wartości dla Color
+//  using macro literal jako jedyne może przyjąć strukturę lub makro, pozostałe muszą makra
+using macro literal Color;
+// Można też osobno
+using macro literal Color.type;
+using macro literal Color.value;
+// Uwaga 1: handlery dla Color nie muszą być w strukturze Color
+// mogę być bezpośrednio w kodzie lub innej strukturze.
+
+pub fn main() void {
+    // Wejściami do makr są '#' oraz '#181818' 
+    const background: # = #181818;
+    // Wyjście to 
+    const background: Color = Color{ .r = 24, .g = 24, .b = 24, .a = 255}; // 0x18 to 24 dziesiętnie
+
+    // Wejściami do makra jest '#FFFFFF18' 
+    const foreground = #FFFFFF18;
+    // Wyjście to 
+    const foreground = Color{ .r = 255, .g = 255, .b = 255, .a = 24}; // 0x18 to 24 dziesiętnie
+
+    // Uwaga 2: literały typów można też przypisywać do zmiennych
+    const ColorType = #;
+    // Wyjście to 
+    const ColorType = Color;
+
+    // Uwaga 3: 
+    // Tutaj przydatnym było by przedstawione przeze mnie podświetlanie 
+    //  by lsp podświetlało natywnie kolor wybrany przez użytkownika,
+    //   bo po parsowaniu będzie wiadomo że # is #181818 są z danego makra i będzie można wywołać na nich
+    //   podświetlanie jeśli makra mają zdefiniowane
+
+    // Uwaga 4:  można to przedstawić jako zwykłe handlery makr 
+    //  wtedy  #,   #181818,   #FFFFFF18  trzeba zapisać jako
+    //        `#`, `#181818`, `#FFFFFF18`
+    //  oraz użyć using macro Color.type; using macro Color.value; zamiast
+    //            using macro literal Color;
+}
+
+// Tutaj potrzebne jest większe wytłumaczenie.
+// Na początku rodzi się pytanie skąd wiadomo że '#', '#181818' oraz '#FFFFFF18' należą do makra.
+// Bazuje to na pierwszym systemie który wymyśliłem, jednak zmodyfikowanym na tyle 
+// by nie był niejednoznaczny oraz mylący. Jest to bardziej skompilowane niż bym chciał, 
+// ale między innymi dlatego zajmę się innymi rzeczami dotyczącymi języka, a nad tym będę myślał
+// i również dlatego zwracam się z tym do Pana w formie mailowej, by móc do tego łatwo wrócić
+// by się zastanowić.
+// A więc tutaj pipeline kompilatora musi być zmieniony
+// Pierwsza wciąż pozostaje "tokenizacja"
+//                              |
+//                              v
+// potem jest "częściowe parsowanie ast", bez typów oraz wartości wyrażeń z wyjątkiem trywialnych typu @import()
+//  oraz makr które  są         |    parsowanie całe ponieważ makra nie mogą używać handler'ów makr oraz literałów
+//                              v 
+// potem "na makrach oraz w pełni zparsowanych literałach jest wykonywana analiza semantyczna" rejestrowane są też handlery makr
+//                              |
+//                              v
+// potem "powstaje dependency graph handler'ów makr", w sensie jakie makra w jakich plikach mogą interaktować oraz osobne znalezienie
+// makr które mają wywołanie    |   funkcji w using w sensie using ArrayList(i32) (będzie jasne później) i uzależnienie wykonania tych plików od pomyślnego
+// zresolwowania makr w tych    |   plikach
+//                              v
+// potem "w plikach, w których wszystkie makra są zdefiniowane są one ekspandowane" (skupie się na tym potem) 
+//                              |
+//                              v
+// potem "wykonywana jest analiza semantyczna za plikach w których zekspandowano makra"
+//                              |
+//                              v
+// potem "wykonywany jest krok o 2 wstecz aż makra wszystkie zostaną zekspandowane lub nie będzie w stanie się wykonać następna ekspansja 
+//                              |
+//                              v
+// potem "zgłaszane są błędy jeśli ekspansja się nie powidła"
+// 
+ 
+// Jak wygląda ekspansja makra:
+//  każdy handler w danym pliku dostaje możliwość ekspansji makra na swoich lokalnych danych
+//  dodatkowo osobny parser również dostaje te dane i próbuje zrobić na nich parseTypeExpression i parseExpression 
+//  tylko jeden z handler'ów i parserów expression tylko jeden może poprawnie zparsować makro,
+//  wtedy jest na pewno ok, dodatkowo handlery makr nie mogą być w stanie zparsować identyfikatorów które są w scope'ie w danym momencie
+//  gdy tak jednak wiele handler'ów zparsuje, ale nie zparsuje żaden parser do natywnych wyrażeń, sprawdza się jaki typ
+//  powinno mieć wyrażenie, które ekspanduje makro. Jeśli ma mieć znaleziony typ z wyrażenia z makra to jest to błąd, jeśli natomiast
+//  jest jakiś typ to porównuje się czy tylko jeden z typów wyrażeń z makr jest równy typowi który powinien być i wtedy to makro jest
+//  wybierane
+// pozwala to na dość dobre komunikaty o błędach, ponieważ wiadomo jakie makra próbowały co parsować i które zparsowały
+// więc można po prostu podać ich listę.
+
+// Mam nadzieję że nie pomyliłem się nigdzie w wyjaśnieniu tego
+
+// Note:
+//  To jest jeszcze bardziej skomplikowane bo w 'const a = try {1, 2, 3};'  tylko '{1, 2, 3}' powinno być dane do ekspansji
+
+// Jest o wiele wiele wiele wiele wiele wiele wiele bardziej skompilowane 
+// w porównaniu do standardowego modelu: Tokenizer -> Parser -> Semantic + Comptime
+// dlatego nawet jakbym miał wszystko gotowe by teraz to implementować to został bym tylko przy przykładach 1.-3.
+// a literały odstawił na potem
+// jednakże z plusów biblioteki mogą tworzyć natywne literały dla np.
+//  - własnych podstaw liczb typu 19 e.g. 0nFGHI 
+//  - liczb zespolonych, 
+//  - kwaternionów, 
+//  - List e.g. ArrayList, LinkedList. 
+//  - wektorów stopnia N np. const v = {N}T = {1, 2, ..., N - 1, N}T;
+//  - matryc stopnia NxM
+//  - itd ... 
+// Tutaj pojawia się problem bo napisanie 0nFGHIj najlepiej jakby tworzyło kwaternion 0 + 0i + 0nFGHIj + 0k
+//  ale do tego potrzeba innej bardziej kontekstowej ekspansji makr
+//   Chociaż może to jest dobra limitacja by nie używać tego do wszystkiego
+
+// W ten właśnie sposób można zaimplementować literały ArrayList które raczej będą wyglądać tak:
+//  - typu     - [..]T           - T to typ - zamienia się na ArrayList(T)
+//  - wartości - [a, b, c, ...]T - T to typ, tutaj może być nawet opcjonalny i można wydedukować 
+//      przynajmniej dla int'ów albo kombinacji, bo wtedy najmniejszy int który mieści wszystkie, 
+//          dla float'ów trudniej bo lepiej nie zakładać precyzji
+//                                          - zamienia się na ArrayList(T).init(.{a, b, c, ...});
+
+// Ten ostatni system bardzo chciałbym uprościć, bo chciałbym mieć natywne literały zdefiniowane przez użytkownika a nie kod
+
+// Notatki na koniec:
+
+// Dodam, że syntax definicji makr na pewno się zmieni 
+// Może nie samych makr ale na pewno syntax using i prefix string makr
+// oraz literałów typów i wartości struktur. Będzie też potrzebna dodatkowa unifikacja 
+// semantyki, ale makra na razie zostawię teoretyczne i najpierw zaimplementuje podstawy
+
+// Wpadłem jeszcze na ciekawy pomysł generacji makr w comptime (ma to sens bo nie są do scope'u dodawane tylko zwracają wartość)
+//  co chyba musi się dziać jeśli ktoś chce zrobić coś takiego (on jest już w pipeline dodany)
+//      using macro literal ArrayList(u32);
+// dla kontekstu generyczne struktury planuje deklarować tak jak w zig'u czyli:
+// fn Foo(comptime T: type) type {
+//     return struct {
+//          field: T,
+//     }
+// }
+// const u32Foo = Foo(u32);
+
+// Podobne systemy makr:
+//  - rust's proc macros - bierze TokenStream i zwraca TokenStream,
+//      nie można użyć parsera z języka trzeba wszystko samemu zrobić
+//      podobne do zabrania Tokens
+//  - haskell QuasiQuotation - bierze string i nie pamiętam co zwraca,
+//      trzeba samemu zaimplementować tokenizator i parser itd.
+//      raczej używane do DSL albo embedowania np. sql'a
+//      podobne do zabrania []const u8
+//  - lisp reader macros - wykonują się w czasie czytania pliku,
+//      makro rejestruje się do znaku i gdy napotka się taki znak
+//      wywołuje się makro, które może dalej czytać plik i zastępować jego zawartość
+//      podobne do literałów typów i wartości struktur, tak właściwie to podobne to samej idei handler'ów.
+//  - nim macros - ma dwa typy przed i po analizie semantycznej, bierze Ast, nie można zmieniać syntax'u języka
+//      przed analizą - podobne do zabrania Ast
+//      po analizie - chyba po prostu gorsze funkcje comptime
+//  - jai compiler modules - planuje jako osobny feature, nie starczy mi czasu by omówić tutaj
+//      w skrócie można do kompilatora dodać moduł który modyfikuje Ast pomiędzy krokami pipeline'u 
+//      można tego użyć do np. dodanie automatycznej instrumentacji pod kątem prędkości (taki moduł istnieje)
+//      lub (to mnie przekonało by dodać jako feature do języka) zmieniania plików źródłowych
+//      bierze ast szuka Node którym jest dereferencja i zamienia ją ze starego sposobu na nowy,
+//      taki przypadek miał właśnie jai że zmienili syntax dereferencji z prefix '<<ptr' na postfix 'ptr.*', 
+//      i napisali moduł do kompilatora by zmieniał node starej dereferencji na nowej w ast
+//      z sprawdzanej dodatkowych Node'ów z typu '(<<ptr)', że zamienia '(<<multi_ptr)[idx]' na 'ptr.*[idx]',
+//      i potem każe formaterowi wpisać ten nowy ast do plików kodu źródłowego (opcjonalnie), jak to usłyszałem to uznałem że jest to niesamowite.
+//      sprawdzili to na dość dużej ilości kodu bo na grze którą robi studio twórcy języka oraz na bibliotece standardowej pewnie też
+//      i na kodzie beta testerów (jai jest w zamkniętej becie) i nie słyszeli żeby były jakieś błędy
+//
+// Może coś pomyliłem albo ominąłem, ale wygląda mi na to, że żaden inny system makr nie udostępnia 
+//  tokenizatora i parsera języka by pomóc w ich pisaniu. Ast -> Ast jedynie jest w miarę okej pod tym względem.
+//  No i moduły kompilatora w jai, ale to tak wciąż nie zmienia syntax'u języka bo dostaje się ast.
+//  
+
+

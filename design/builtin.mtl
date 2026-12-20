@@ -1,0 +1,11 @@
+// builtin syntax like in zig
+
+// some builtins will be defined in other files as they are more relevant there
+// general builtins (names may change):
+
+// @import(filePath)
+
+// @embedFile(filePath)
+// @embedFileSystem(dirPath or filePath) // if filePath then creates a folder and puts a file in there
+// @appenFileToFileSystem(fileSystem, filePath) // I think this might be a function in the stdlib
+// @mergeFileSystems(fileSystem1, fileSystem2) // I also think this might be a functioni in the stdlib
