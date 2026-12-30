@@ -1,12 +1,12 @@
 // Doc comments work like in zig
 //
-// Doc comments are comments that will be used for automatic decumentation generation
+// Doc comments are comments that will be used for automatic documentation generation
 // There are two type of doc comments: ! and /
 
-//! is the ! doc comment type, it is meant to descibe the file
+//! is the ! doc comment type, it is meant to describe the file
 
 /// is the / doc comment type, it is required to be directly before a function definition or in it
-/// it is meant to descibe the function
+/// it is meant to describe the function
 fn function() void {
     /// like here
 }

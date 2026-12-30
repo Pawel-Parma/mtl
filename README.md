@@ -68,6 +68,7 @@ fn add(a: u8, b: u8) u8 {
 
 ## TODO:
  - Add tests to tokenizer, printer, parser
- - Remove most of mtl/ becouse they are tests and not examples
+ - Remove most of mtl/ because they are tests and not examples
  - Refactor semantic 
+ - change i32 to s32
      

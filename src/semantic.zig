@@ -182,7 +182,7 @@ fn populateNotAnalized(self: *Semantic) Error!void {
                 }
             }
             if (declaration.symbol_type == .NotAnalized) {
-                // self.printer.dprintsn("new expreession");
+                // self.printer.dprintsn("new expression");
                 const expression_type = try self.inferType(declaration.node_index.? + 3);
                 // self.printer.dprintanyn(expression_type);
                 if (expression_type == .NotAnalized) {
@@ -591,7 +591,7 @@ fn callNode(self: *Semantic, required_type: ?Declaration.Type) !Declaration.Type
 
     const prev_selected = self.selected;
     self.selected = declaration.node_index.? + 3 + self.toAdvanceWithChildren(declaration.node_index.? + 2);
-    // TODO: change scope so non globals can be redclared
+    // TODO: change scope so non globals can be redeclared
     try self.appendScope(parameters_scope);
     try self.scopeNode();
     try self.checkScopeVarUsage(true);

@@ -1,0 +1,84 @@
+// The basic lambda creation syntax follows:
+// fn([`parameter_1`: `type_1`, `parameter_2`: `type_2`, ...]) `return_type` {
+//     // lambda body 
+// }
+const square = fn(a: u32) u32 { 
+    return a * a;
+}; // note:  requires ; because lambdas are expression that we assign to
+
+// ----------------------------------------------------------------------------
+
+// The full lambda creation syntax follows:
+// [pure|impure] [inline] fn([`parameter_1`: `type_1`, `(...)`]) `return_type` { 
+//     // lambda body
+// }
+pub const add = pure fn(a: u32, b: u32) u32 {
+    return a + b;
+}; 
+// or 
+pub const addLog = impure fn(a: u32, b: u32) u32 { 
+    log("Added ", a, " and", b); 
+    return a + b;
+}
+
+// ----------------------------------------------------------------------------
+
+// the `pub` modifier semantics are the same as in constants and variables (because they are constants and variables)
+// the `pure` and `impure` modifier semantics are the same as in functions
+// the `inline` modifier semantics are the same as in functions
+
+// ----------------------------------------------------------------------------
+
+// When needing a lambda for sorting lets say,
+// it would be quite tedious and noisy to write fn(a: u64, b: u64) bool { return a < b; }
+// That's why mtl offers two ways to create lambdas
+
+// The second way follows syntax:
+// [pure|impure] fn([`parameter_1`: `type_1`, `(...)`]) [`return_type`] => expression
+
+const sort_asc = fn (a: u64, b: u64) bool => a < b;
+// or even better
+const sort_dsc = fn (a: u64, b: u64) => a > b;
+
+// ----------------------------------------------------------------------------
+
+// lambda returns body vs reference vs chosen by compiler
+
+// ----------------------------------------------------------------------------
+
+// I have plans to support closure semantics with explicit closures for lambdas
+// Though I think that's for later, I thought about some syntax for explicit captures
+// Here are some examples of what I am considering
+//  all lambdas capture `x` by value, `y` by reference and take `z` as an argument
+//
+//   fn [x, &y](z: i32) => ...
+//
+//   fn |x, &y|(z: i32) => ...
+//
+//   fn /x, &y/(z: i32) => ...
+//
+//   fn \x, &y/(z: i32) => ...
+//   
+
+// It is hard to tell which syntax I like the most.
+// [ ] mirrored,  looks like C++ captures which I don't really like
+// | | symmetric, doesn't look like C++ capture, though looks like rust lambda parameters
+// / / symmetric, looks visually distinct, easy to recognize
+// \ / mirrored,  looks visually distinct and kinda like a hopper
+
+// ----------------------------------------------------------------------------
+
+// TODO:
+// Explore weather lambdas could be overloaded 
+// Explore weather to change => to something different
+// Choose closure capture syntax and semantics
+// Add Default value syntax
+// Add variadic arguments
+// Consider kwargs 
+// Add `comptime` modifier
+//
+// TODO: it would be nice to do 
+// const sort = fn (a, b) => a < b;
+// though it would require more inference, maybe could be allowed in some specific circumstances
+//  like passing the lambda directly to a function
+

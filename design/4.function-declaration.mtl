@@ -1,0 +1,106 @@
+// `fn` is a keyword that declares a function.
+// The basic function declaration syntax follows:
+// fn `name`([`parameter_1`: `type_1`, `parameter_2`: `type_2`, ...]) `return_type` {
+//     // function body 
+// }
+
+fn one() u32 { 
+    return 1;
+}
+
+// ----------------------------------------------------------------------------
+
+// The full function declaration syntax follows:
+// [pub] [pure|impure] [inline] fn `name`([`parameter_1`: `type_1`, `(...)`]) `return_type` { 
+//     // function body
+// }
+pub pure inline fn add(a: u32, b: u32) u32 { 
+    return a + b;
+}
+// or 
+pub impure inline fn addLog(a: u32, b: u32) u32 { 
+    log("Added ", a, " and", b); // You will see later why the log is necessary
+    return a + b;
+}
+// or 
+pub inline fn addX(a: u32) u32 { 
+    return a + X;
+}
+// and many more combinations 
+
+// ----------------------------------------------------------------------------
+
+// `pub` is a modifier that decides weather a function is public,
+// if omitted the function will be private
+
+// This function is visible from outside of the namespace it was declared in
+pub fn add1(a: u32) u32 {
+    return a + 1;
+}
+
+// This function is NOT visible from outside of the namespace it was declared in
+fn add2(a: u32) u32 {
+    return a + 2;
+}
+
+// ----------------------------------------------------------------------------
+
+// `pure` and `impure` are modifiers that require the function to be respectively pure or impure
+// When omitted the compiler will infer weather a function is pure or impure
+
+// this function is required to be pure
+pub pure inline fn add(a: u32, b: u32) u32 { 
+    return a + b;
+}
+
+// this function is required to be impure
+pub impure inline fn impureFunction(a: u32, b: u32) u32 { 
+    log("Added ", a, " and", b); // This log makes the function impure
+    return a + b;
+}
+
+// this function is inferred to be pure or impure
+pub inline fn addX(a: u32) u32 { 
+    return a + X;
+}
+
+// A function is impure when:
+// It call an impure function
+// It call an impure builtin
+// It accesses a global variable (I may access a constant though)
+// Takes a non const reference, aka has output parameters
+
+// A function is pure when:
+// It was not classified as impure
+
+// ----------------------------------------------------------------------------
+
+// `inline` is a modifier that tells the compiler to hygienically replace the invocation of the function with the function body directly
+
+// ----------------------------------------------------------------------------
+
+// Additionally function can be explicitly overloaded similarly to Odin
+// Function overloading follows the syntax:
+// overload fn `name` {
+//  `function_1`, [`function_2`, `(...)`]
+// }
+
+// ----------------------------------------------------------------------------
+
+// The order of function declaration doesn't affect visibility
+fn fib_part_2(n: u64) u64 {
+    if (n <= 1) return n;
+    return fib_part_1(n - 1) + fib_part_1(n - 2);
+}
+
+fn fib_part_1(n: u64) u64 {
+    if (n <= 1) return n;
+    return fib_part_2(n - 1) + fib_part_2(n - 2);
+}
+
+// TODO::
+// Add Default value syntax
+// Add variadic arguments
+// Consider kwargs 
+// Consider `noinline` modifier
+// Add `comptime` modifier

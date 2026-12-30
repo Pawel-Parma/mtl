@@ -1,3 +1,5 @@
+// TODO: I think I need to think more about the memory management model
+// I think it is possible to make it better without the GC
 // The plan is to have a GC and two types of pointers
 // Pointer type 1.: References:
 //  Reference type:
@@ -6,7 +8,7 @@
 //  Taking a Reference:
 //      &type
 //
-//  They do not support pointer arthmetic
+//  They do not support pointer arithmetic
 //  They are managed by the GC
 //  There would be a way to use different allocators for each allocation
 //
@@ -17,7 +19,7 @@
 //  Taking a Pointer:
 //      ^type
 //
-//  They do not support pointer arthmetic 
+//  They do not support pointer arithmetic 
 //  They are manually managed 
 //  There would be a way to use different allocators for each allocation
 //
@@ -29,8 +31,8 @@
 //
 // Reuse:
 //  I am thinking how could code accept both of them at once, probably just pointers could auto cast to ref for function calls
-//  and the autocast would be just inserting @refToPtr which would also track that it cannot free it becouse it has a pointer or 
-//  would flag the memory as user managed, maybe that, so ref and ptr cannot point to the same memory at once so casts are desctructive?
+//  and the auto cast would be just inserting @refToPtr which would also track that it cannot free it because it has a pointer or 
+//  would flag the memory as user managed, maybe that, so ref and ptr cannot point to the same memory at once so casts are destructive?
 //  I don't know, seems like something that I need to look into when I will be implementing.
 //  Another option would be a 3rd pointer type that just both auto cast to
 //
@@ -38,7 +40,7 @@
 //  
 // Check out how do other langs do it:
 //  - C# does it, probably Java and Kotlin also do this,
-//  - Nim has smth simmilar
+//  - Nim has smth similar
 //  - Jai
 //  - Some other high level langs
 

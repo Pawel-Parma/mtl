@@ -1,0 +1,19 @@
+// Builtins are functions/directives provided by the compiler
+// To reference a builtin:
+// @`name`[anything]
+
+// usually [anything] is a function call syntax, though for some builtins it may be 
+// something different
+
+// Some builtins may be defined in other files as they are more relevant there
+// Probably it is still a good idea to collect them here and send to those file tough
+
+// Builtins (names may change):
+
+// @import(filePath) type
+
+// yeah the list is pretty small, will expand in the future
+
+// TODO: 
+// add more builtins
+// collect builtins from other files

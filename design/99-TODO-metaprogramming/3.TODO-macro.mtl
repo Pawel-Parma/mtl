@@ -1,7 +1,7 @@
 // somewhat described in design,  TODO: for now this description will be in polish because its part of a email
 
-// Przykład 1. Podstawy
-// Importy
+// Example 1. Basics
+// Imports
 const compiler   = @import("compiler");
 const MacroError = compiler.MacroError;
 const Tokens     = compiler.Tokens;
@@ -9,21 +9,23 @@ const Tokenizer  = compiler.Tokenizer;
 const Parser     = compiler.Parser;
 const Ast        = compiler.Ast;
 
-// Deklaracja makra:
+// Declaration of a macro:
 pub macro name(inputSignature) outputSignature {
-    // Kod
-    ...
+    // macro body
 }
-// Makra mogą mieć modyfikator pub jak jak funkcje, wtedy są dostępne na zewnątrz modułu/struktury
+// Macros can have `pub` modifier like functions have, semantically the same as `pub` for functions
 
-// inputSignature (parametr który mogą przyjąć) jest jednym z:
+
+// inputSignature (parameter which it has to take) is one of:
 //   string: []const u8
 //   tokens: Tokens
 //   Tokenizer: &Tokenizer
 //   Parser: &Parser
 //   Ast: &Ast
-// Typy Tokenizer is Parser to są opaque struktury posiadające implementacje Tokenizatora i Parsera mtl
-// Uwaga 1: Wejście zawiera tylko fragment który został dany do makra, nie reference do parsera używanego przez kompilator
+// Tokenizer and Parser types are opaque structures that wrap the implementations of the compilers tokenizer and parser 
+// Important 1: Tokenizer and parser given to the macro are separated, they contain its own state, 
+//  they are not a reference to the compilers internal tokenizer and parser with compilers state
+// TODO: rewrite rest to English
 
 // outputSignature (wyjście) to MacroError?Type gdzie Type jest jednym z:
 //   string: []const u8
@@ -388,7 +390,7 @@ pub fn main() void {
 // pozwala to na dość dobre komunikaty o błędach, ponieważ wiadomo jakie makra próbowały co parsować i które zparsowały
 // więc można po prostu podać ich listę.
 
-// Mam nadzieję że nie pomyliłem się nigdzie w wyjaśnieniu tego
+// Mam nadzieję że nie pomyliłem się nigdzie w wyjaśnieniu tego, jak
 
 // Note:
 //  To jest jeszcze bardziej skomplikowane bo w 'const a = try {1, 2, 3};'  tylko '{1, 2, 3}' powinno być dane do ekspansji

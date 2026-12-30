@@ -569,7 +569,7 @@ test "Integer base 2, 8, 10, 12, 16 Literals" {
                     try testTokenize(H.fmt("{s}{s}", .{ prefix, H.insertEvery(reverse_digits, group_size, '_') }), &.{.IntegerLiteral});
                 }
 
-                // wierd underscore
+                // weird underscore
                 for (digits) |digit| {
                     errdefer std.debug.print("ERROR: _ digit: {c}\n", .{digit});
                     if (prefix.len != 0) {
@@ -777,7 +777,7 @@ test "Float[Scientific] IntegerScientific base 10 Literals" {
             for ([_][]const u8{ "f", "F", "l", "L" }) |suffix| {
                 for (digits) |digit1| {
                     for (digits) |digit2| {
-                        // ditit.digit(exponent)[modifier]digit(bad_suffix)
+                        // digit.digit(exponent)[modifier]digit(bad_suffix)
                         try testTokenize(H.fmt("{c}.{c}{s}{s}{c}{s}", .{ digit1, digit2, exponent, modifier, digit2, suffix }), &.{ .FloatLiteral, .Identifier });
                     }
                 }

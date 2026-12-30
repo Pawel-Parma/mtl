@@ -1,0 +1,2 @@
+// Generic functions are created via compile time execution
+// The chapter concerning them will be in metaprogramming/comptime

@@ -72,8 +72,6 @@ pub const Kind = enum {
             .Identifier => .Identifier,
             .IntegerLiteral => .IntegerLiteral,
             .FloatLiteral => .FloatLiteral,
-            // ComplexLiteral => ,
-            // QuaternionLiteral => ,
             .BoolLiteral => .BoolLiteral,
 
             .Not => .UnaryNot,

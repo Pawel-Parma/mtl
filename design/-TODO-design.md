@@ -1,3 +1,4 @@
+// TODO: this is some stuff from the compiler todos some syntax todos everything
 Todo:
     make global scope lazily analyzed
     // TODO global const cannot depend on var
@@ -276,6 +277,14 @@ Look deeper at:
     odin
     lua
     ocaml
+    bcpl
+    Algol
+    fortran
+    pascal
+    haskell
+    rust
+    jai
+    swift
 
 Tooling:
     formatter
@@ -289,3 +298,48 @@ Info:
     I can destrobute it as byte code (like .jar) and then before running compile it to native or decide to run it and jit and wasm
 
 
+
+TODO @@@@@@222222
+make global scope lazily analyzed
+// TODO global const cannot depend on var
+// const G0 = G1 + 1;
+// var   G1 := 5;                       
+// TODO add cycle analysis, cycle cross type boundry or type only boundry or expre boundry
+// const i = j + 1 const j = i + 1;  
+
+// // ------- 3-way indirect cycle with expressions -------
+// const I0 = I1 + 1;
+// const I1 = I2 + 1;
+// const I2 = I0 + 1;                   // ERROR: cycle I0→I1→I2→I0
+
+// const A = B;
+// const B = 1 + C;
+// const C: A = 2;
+
+// // ------- Self-referential cycle appearing only after resolution -------
+// const Z0 = Z1;
+// const Z1: Z2 = 123;
+// const Z2 = Z0;                       // ERROR: cycle (Z0 → Z1 → Z2 → Z0)
+
+
+
+add builtin functions (print)
+// TODO make types expressions so @typeof is allowed 
+
+add tests
+
+make diff scopes to allow redeclare
+add function and function_generic to all when completed
+
+check returs type function stuff 
+support recvursion
+
+add basic syntax
+
+compile and run
+
+add check if the number can fit inside the type
+
+multifile
+
+// TODO make doc comments error on wrong places

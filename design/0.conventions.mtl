@@ -1,0 +1,9 @@
+// Mtl uses:
+// - snake_case for variables
+// - camelCase  for functions
+// - PascalCase for types and type factories
+
+// When defining syntax
+// - inside [here] are optional values
+// - one|two is: either `one` or `two`
+// - in `here` is used to denote identifiers provided by the user or keywords (will be known from context)

@@ -1,16 +1,33 @@
+// Builtin types:
+//    i8, i16, i32, i64, i128 - signed integer with 8, 16, 32, 64, 128 bits
+//    u8, u16, u32, u64, u128 - unsigned integer with 8, 16, 32, 64, 128 bits
+//    comptime_int - compile time known signed integer
+//    f16, f32, f64, f80, f128 - floating point number with 16, 32, 64, 80, 128 bits
+//    comptime_float - compile time known floating point number
+//
+//    bool - boolean
+//    void - size 0 type
+//    type - type
+
+// optional type is represented as `?type_name`
+
+TODO
+    arrays
+    slices
+    strings as slices of u8
+
+Explore:
+    Should there be builtin complex number type?
+    Should there be builtin bigint and arbprec type?
+    Should there be builtin hashmap, set, list, string?
+    (on syntax level)
+
+
+
 // TODO: review what I want
+// Note THIS IS FROM OLD DESIGN WITH OLD SYNTAX
 
 pub def main() void { 
-    // variable of type unsigned int32 
-    // semicolon not needed
-    var num1: u32 = 21
-
-    // constant of type comptime_int
-    // type may be ommited for consts
-    // No name shadowing allowed
-    // semicolon may optionally be 
-    const num2 = 12;
-    // num2 += 1 // error cannot mutate a constant 
 
     // Numbers literals have 4 forms
     // Normal (decimal)
@@ -33,7 +50,7 @@ pub def main() void {
     const num10 = 10 + 12j
 
     // Another builtin number type is a arbitrary     
-    // precison numbers iN uN fN cN, which can hold    // a number of arbitrary length 
+    // precision numbers iN uN fN cN, which can hold    // a number of arbitrary length 
     var num11: iN = 1e9999
 
 
@@ -57,7 +74,7 @@ pub def main() void {
     //comptime_int,comptime_float,comptime_complex
     // usize, isize
 
-    // array (constant lenght) of i32
+    // array (constant length) of i32
     // trailing comma allowed (and for all literals)
     var arr1: (4)i32 = (1, 2, 3, 4)
     arr[1] += 1  // Allowed
@@ -85,7 +102,7 @@ pub def main() void {
 
     // u8 based string of constant length 
     var str1: (_)u8str = "string1"
-    // u8 based string of varaible length 
+    // u8 based string of variable length 
     var str2: []u8str = "A string"
 
     // dictionary of u32 to i32
@@ -105,29 +122,29 @@ pub def main() void {
     const struct4 = Num{ .num = 32 }
     // struct4.add(4) // Error cannot mutate constant
     // Variable Reference to struct1
-    // Can mutate the struct or be reasigned    
+    // Can mutate the struct or be reassigned    
     // reference to  a different struct
     var s1: &Num = ^struct1
     // Constant reference to struct2
     // Still can mutate the struct, but cannot be        
-    /// reasigned
+    /// reassigned
     const s2 = ^struct3
-    // Variable and constant Refrences to other              // constants cant mutate the original
+    // Variable and constant References to other              // constants cant mutate the original
     var s4_v: &const Num = ^struct4
     const s4_c = ^struct4
     // Pointers behave in the exact same way, 
-    // variables can be reasigned and constats              // cannot
+    // variables can be reassigned and constants              // cannot
     var p1: *Num = &struct1
     const p2 = &struct2
-    // And pointers to comstas are *const and               // cannot mutete the original 
+    // And pointers to constants are *const and               // cannot mutate the original 
     var p4_v: *const Num = &struct4
     const p4_c = &struct4
     // Pointer dereference
     p4_c.*.num
 
-    // Additionally refrences will have other 
+    // Additionally references will have other 
     //guarantees such as always pointing to the 
-    //identifier even, though may disalow identifier 
+    //identifier even, though may disallow identifier 
     // reallocation
 
     // Variables can have their types infered using := 
@@ -144,7 +161,7 @@ pub def main() void {
     // Downcast or cast to float which cannot hold
     // The number precisely (eg f32 can hold bigger    // values than u32, but it cannot hold all u32 vals)
     // vu32 == @as(@as(vu32, f32), u32) // false for 
-    // some vu32 values. Panicks for downcast, but     // does not for same size casts to floats
+    // some vu32 values. Panics for downcast, but     // does not for same size casts to floats
     var c2: @as(n2, u16)
     // This will ensure the cast is safe
     var c2: @as(n2 % u16.MAX, u16)
@@ -152,7 +169,7 @@ pub def main() void {
     // Slices exist in the language to ensure efficient 
     // And ergonomic Memory views
     // slice of arr1, allows mutating arr1 and reassign 
-    // to different slics
+    // to different slices
     var s1: &[u32] = arr1[0..=3] 
     // slice of arr3, constant like references and ptrs
     var s3_v1: &[comptime_int]const = arr3[0..=2]
@@ -165,16 +182,16 @@ pub def main() void {
     //do not work, unless they are defined like (_)&any 
     // or (_)*any
     // Slices of lists can also be taken
-    // But problems arise when the lenght of the lists // are mutaed as this may cousw reallocation
-    // Thats why there are 3 types of slices that exist
-    // [T] - type infered by the complier, used in 
+    // But problems arise when the length of the lists // are mutated as this may cause reallocation
+    // That's why there are 3 types of slices that exist
+    // [T] - type infered by the compiler, used in 
     //function arguments or return arguments if want // the caller to decide the type
-    // &[T] - refrence type, dissalows for mutateing the 
-    //lenght of the memory from whcih the virw was //taken
+    // &[T] - reference type, disallows for mutating the 
+    //length of the memory from which the view was //taken
     // *[T] - a ptr slice type, it allows length mutation
     // And burdens the user to provide code that works
     // Additionally when a slice is taken to a const by 
-    // defult it is a ref slics
+    // default it is a ref slice
 
     // Defer and errdefer like in zig
 

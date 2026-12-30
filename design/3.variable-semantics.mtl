@@ -1,0 +1,21 @@
+pub fn main() void {
+    // Not using a variable or a constant results in a compilation error
+    const not_used = 1; // Error: constant was declared but not used
+
+    // This can be silenced by assigning it to an underscore
+    const used = 2; 
+    _ = used;
+    
+    // ------------------------------------------------------------------------
+
+    // Not modifying a variable results in a compilation error
+    var not_modified: u32 = 3; // Error: `number` declared as variable but not modified
+    
+    // This can be silenced by assigning it to itself
+    var modified: u32 = 4;
+    modified = modified;
+
+    // ------------------------------------------------------------------------
+    
+    // I will not talk about assigning operators here (+=, etc.)
+}

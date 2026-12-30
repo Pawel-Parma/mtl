@@ -48,7 +48,7 @@ pub fn compile(self: *Compiler) !void {
 
 test "Compiles Valid Source Code" {
     const io = std.testing.io;
-    // TODO: change when memory leaks in parser adressed
+    // TODO: change when memory leaks in parser addressed
     // const allocator = std.testing.allocator;
     const allocator = std.heap.page_allocator;
 

@@ -1,0 +1,45 @@
+pub fn main() void {
+    // Full variable declaration syntax follows:
+    // var `name`: `type` = `value`;
+    var number_1: u32 = 1;
+
+    // Variable declaration with inferring the type follows the syntax:
+    // var `name` := `value`;
+    var number_2: u32 = 2;
+
+    // ------------------------------------------------------------------------
+
+    // Full constant declaration syntax follows:
+    // const `name`: `type` = `value`;
+    const number_3: u32 = 3;
+
+    // Variable declaration with inferring the type follows the syntax:
+    // var `name` = `value`;
+    var number_4: u32 = 4;
+
+    // ------------------------------------------------------------------------
+    
+    // Variables and constants have to be initialized.
+    // var   number_1: u32; // Syntax error
+    // const number_3: u32; // Syntax error
+    
+    // It is possible to declare an uninitialized variable (but not a constant)
+    // one has to assign `undefined` to it:
+    var uninitialized: u32 = undefined;
+
+    // The compiler then tries to proof weather a write has occurred to the variable
+    // before it was read. If it can't proof it then:
+    //  - in debug mode it inserts checks that panic if the variable was read before a write 
+    //  - in reala se mode it trusts that it was initialized before reading
+}
+
+// constants and variables can also be defined at the top level
+const pi = 3.14;
+
+// they can be prefixed with `pub` modifier to make them public outside of the declared namespace
+pub const tau = 6.28;
+
+// the order of variable declaration doesn't matter if they are declared at the top level
+const a = b;
+const b = 1;
+

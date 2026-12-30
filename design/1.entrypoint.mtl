@@ -1,0 +1,8 @@
+// The entrypoint of a program is the `main` function
+// The `main` function has to be public `pub`
+// It has to return either `void` or `u8` which I will reference as R
+// It additionally may return `anyerror!R` or `!R` or `UserDefinedError!R`
+
+pub fn main() void {
+    // code start running from here
+}

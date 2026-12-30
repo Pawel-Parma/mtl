@@ -1,0 +1,46 @@
+pub fn main() void {
+    // Lambdas are called the same way functions are
+    // The basic function call syntax follows:
+    // `name`(`argument_1`, `argument_2`, ...)
+    doSomething();
+
+    // ------------------------------------------------------------------------
+
+    // The full function call syntax follows:
+    // pure|impure| inline `name`(`argument_1`, `argument_2`, ...)
+
+    // Inlines the function, even if the declaration doesn't have `inline` modifier
+    inline doSomething(); 
+
+    // ----------
+
+    // Requires the function to be pure, will error if it is not
+    pure doSomething(); 
+    // useful when a pure function is needed, because most of the time the purity of a function will be inferred
+
+    // ----------
+
+    // Requires the function to be impure, will error if it is not
+    impure modifyConfig();
+    // I don't think this will find a use case, mostly for symmetry
+
+    // ----------
+    
+    // `pure` and `impure` modifiers can be stacked on top of inline
+    pure inline doSomething();
+    impure inline modifyConfig();
+}
+
+fn doSomething() void {
+    // some day! maybe
+}
+
+fn modifyConfig() void {
+    config = config; // does some modification
+}
+
+// TODO::
+// Add Default value syntax
+// Add variadic arguments
+// Consider kwargs 
+// Add `comptime` modifier
