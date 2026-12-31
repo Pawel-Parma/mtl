@@ -1,0 +1,66 @@
+// Functions and lambdas have 'two' types
+
+// ----------------------------------------------------------------------------
+
+// The first follows the syntax:
+// Functions and lambdas type follows the syntax:
+//   [pure|impure] [inline] fn([`type_1`, `(...)`]) `return_type`
+// example of calling a parameter that has a function body type
+fn apply(x: u32, f: pure inline fn(u32) u32) u32 { 
+    return f(x);
+}
+
+// This type is used when the function has to be known at compile time
+// Modifying variables that have this type must be done at compile time
+// and the variables themselves have to have `comptime` modifier.
+// More will be available in metaprogramming/comptime folder
+
+// `inline`, `pure` and `impure` modifiers mean the same thing as in function definition
+// The only difference is that when neither `pure` nor `impure` modifiers are specified 
+// the function purity is infered from it's surrounding context, let's take `apply` as an example: 
+fn apply(x: u32, f: fn(u32) u32) u32 { // note: f IS required to be known at compile time,
+    return f(x);                       //  even without `inline` modifier this would be true
+}
+// then purity of `apply` is dependent on the purity of `f`, and because `f` has to be known
+// at compile time `apply` can be specialized for both pure and impure functions, or when the compiler
+// decides even for all the functions that call it (which would happen anyway if `f` had the `inline` modifier)
+
+// ----------------------------------------------------------------------------
+
+// The 'second' type is just a reference to the function body
+// That's why it's not really a proper type, but rather
+// a distinction between compile time and non compile time functions
+// this allows variables with this type to be not known at compile time
+// and be manipulated at runtime
+// This is the first out of three distinctions between function body and function body reference types
+
+// function reference syntax follows:
+//   &const [pure|impure] fn([`type_1`, `(...)`]) `return_type`
+// example of calling a parameter that has a function body reference type
+fn apply(x: u32, f: &const pure fn(u32) u32) u32 { 
+    return f(x);
+}
+
+// `inline` modifier is not allowed because a function can only be inlined during compilation
+// This also means that calling a function body reference cannot have the `inline` modifier, e.g.
+//  return inline f(x); // Error: 'f' is not known during compilation
+// This is the second distinction between these types
+
+// `pure` and `impure` modifiers mean the same thing as in function definition
+// Additionally when neither `pure` nor `impure` modifiers are specified the function purity
+// cannot be determined (maybe there are some cases when it can, would be nice to have some detection) 
+//  thus in that case the function acts as though it was impure, lets take `apply` as an example:
+fn apply(x: u32, f: &const fn(u32) u32) u32 { // note: f IS NOT required to be known at compile time,
+    return f(x);                              //  that's why we can't put the `inline` modifier in the type
+}                                             //  or at the call site e.g. `inline f(x)` is an error
+// Here `f` is a runtime value of which we require no purity guarantees, so we don't know the purity.
+// This means that we cannot determine the purity of `apply` and we have to mark it as `impure` just in case
+// Though now that I think we can do both pure and impure specialization and in some places in which we know
+// that only a pure function can be used we can use the pure specialization.
+// This is the distinction between these types
+
+// `&const` means that this is a constant reference to the function body type
+// - constant because one cannot modify function bodies via references (or even just function bodies)
+// - reference because it's a reference
+
+

@@ -8,9 +8,15 @@
 // Some builtins may be defined in other files as they are more relevant there
 // Probably it is still a good idea to collect them here and send to those file tough
 
-// Builtins (names may change):
+// Builtins:
 
-// @import(filePath) type
+// Takes in a path and imports it as if it were a struct, more in modules.mtl
+// @import(path) type
+
+// Returns the type of the identifier
+// @typeof(identifier) type
+
+// TODO: some kind of `cast` or `as` builtin
 
 // yeah the list is pretty small, will expand in the future
 

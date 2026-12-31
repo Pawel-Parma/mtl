@@ -1,0 +1,21 @@
+// Doc comments are comments that will be used for automatic documentation generation
+// There are two types of doc comments: top level doc comments and doc comments
+
+// ----------------------------------------------------------------------------
+
+// Top level doc comments start with //!
+//! Top level doc comment example
+// They document the namespace they are in
+// They can only be at the top of a namespace, before any declarations
+
+// ----------------------------------------------------------------------------
+
+// Doc comments start with ///
+/// Doc comment example
+/// They document the declaration that is below or around them
+/// They can only be above declarations or inside blocks that these declarations may have
+/// like here
+fn function() void {
+    /// or here
+}
+/// But not here (will result in an error)

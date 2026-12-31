@@ -1,2 +1,18 @@
 // Generic functions are created via compile time execution
 // The chapter concerning them will be in metaprogramming/comptime
+
+// Here is a simple example fot you though
+const Nothing = pure fn(comptime T: type) type {
+    return T;
+};
+// The reason for using lambdas is that then the syntax for declaring types is uniform
+
+// Maybe a better one
+fn add(a: anytype, b: @typeof(a)) @typeof(a) { // @typeof is a builtin, will be in the next one
+    return a + b;
+}
+
+// Some people may want to implement it like that
+fn add(T: type, a: T, b: T) T {
+    return a + b;
+}
