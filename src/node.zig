@@ -1,6 +1,6 @@
 const std = @import("std");
 
-const File = @import("unit.zig");
+const Unit = @import("unit.zig");
 const Token = @import("token.zig");
 
 pub const Nodes = std.ArrayList(Node);
@@ -95,11 +95,11 @@ pub const Kind = enum {
     }
 };
 
-pub inline fn token(self: *const Node, unit: File) ?Token {
+pub inline fn token(self: *const Node, unit: *const Unit) ?Token {
     const idx = self.token_index orelse return null;
     return unit.tokens.items[idx];
 }
 
-pub inline fn string(self: *const Node, unit: File) []const u8 {
+pub inline fn string(self: *const Node, unit: *const Unit) []const u8 {
     return self.token(unit).?.string(unit.buffer);
 }

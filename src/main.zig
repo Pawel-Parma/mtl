@@ -3,6 +3,7 @@ const std = @import("std");
 const Args = @import("args.zig");
 const Printer = @import("printer.zig");
 const Unit = @import("unit.zig");
+const Diagnostic = @import("diagnostic.zig");
 const Compiler = @import("compiler.zig");
 
 const Code = enum(u8) {
@@ -48,8 +49,11 @@ pub fn main(init: std.process.Init) u8 {
             };
             defer unit.deinit();
 
-            var compiler = Compiler.init(arena_allocator, printer, &args, &unit);
-            compiler.compile() catch |err| switch (err) {
+            var diagnostics: Diagnostic.Diagnostics = .empty;
+            errdefer printer.printDiagnostics(unit, diagnostics);
+
+            var compiler = Compiler.init(io, arena_allocator, printer, &args, &unit, &diagnostics);
+            const report = compiler.compile() catch |err| switch (err) {
                 error.OutOfMemory => {
                     printer.printError("Out of memory\n", .{});
                     return Code.OutOfMemory.value();
@@ -63,6 +67,31 @@ pub fn main(init: std.process.Init) u8 {
                     return Code.SemanticAnalysisFailed.value();
                 },
             };
+
+            if (args.options.debug) {
+                printer.printTokens(unit.buffer, unit.tokens);
+                printer.printAst(arena_allocator, &unit);
+            }
+
+            // TODO: better throughput init
+            // align throughputs
+            printer.printColor(
+                \\
+                \\Lines processed: <Cyan:{}> code <BrightBlack:({} total)>
+                \\Total time:  <Green&Bold:{f}>   <BrightBlack:({f})>
+                \\  Tokenizer: <Blue:{f}>   <BrightBlack:({f})>
+                \\  Parser:    <Blue:{f}>   <BrightBlack:({f})>
+                \\  Semantic:  <Blue:{f}>   <BrightBlack:({f})>
+                \\
+            , .{
+                report.processed_loc_code,                        report.processed_loc_total,
+                Compiler.Report.pad(report.total_time_taken),     report.totalThroughput(),
+                Compiler.Report.pad(report.tokenizer_time_taken), report.tokenizerThroughput(),
+                Compiler.Report.pad(report.parser_time_taken),    report.parserThroughput(),
+                Compiler.Report.pad(report.semantic_time_taken),  report.semanticThroughput(),
+            });
+
+            return Code.Success.value();
         },
     }
 

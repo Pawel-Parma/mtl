@@ -19,3 +19,7 @@ fn function() void {
     /// or here
 }
 /// But not here (will result in an error)
+
+// TODO: add normal comments to here
+// TODO: Consider //* *// comments
+//     they would require a delimiter but still need to be on the same line

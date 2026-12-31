@@ -11,7 +11,7 @@ const Builtin = @import("builtin.zig");
 const Semantic = @This();
 allocator: std.mem.Allocator,
 printer: Printer,
-unit: Unit,
+unit: *const Unit,
 lazy_analysis: bool,
 lazy_visited: std.StringArrayHashMapUnmanaged(void),
 
@@ -24,7 +24,7 @@ pub const Error = error{
     SemanticAnalysisFailed,
 } || std.mem.Allocator.Error;
 
-pub fn init(allocator: std.mem.Allocator, printer: Printer, unit: Unit) !Semantic {
+pub fn init(allocator: std.mem.Allocator, printer: Printer, unit: *const Unit) !Semantic {
     return .{
         .allocator = allocator,
         .printer = printer,

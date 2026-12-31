@@ -173,7 +173,7 @@ fn printErrorUnderline(self: *Printer, column: usize, token: Token, line: []cons
 pub fn printSourceLine2(
     self: *Printer,
     msg: []const u8,
-    file: Unit,
+    file: *const Unit,
     token_: Token,
     offset_token: bool,
 ) void {
@@ -264,8 +264,8 @@ pub fn printSourceLine(
     self.printSourceLine2(message, unit, token_, offset_token);
 }
 
-pub fn printDiagnostics(self: *Printer, unit: Unit, diagnostics: []const Diagnostic) void {
-    for (diagnostics) |diag| {
+pub fn printDiagnostics(self: *Printer, unit: *const Unit, diagnostics: Diagnostic.Diagnostics) void {
+    for (diagnostics.items) |diag| {
         self.printSourceLine2(diag.message, unit, diag.token, diag.offset);
     }
 }
@@ -400,7 +400,7 @@ pub fn printTokens(self: *const Printer, buffer: []const u8, tokens: Token.Token
     self.flush();
 }
 
-pub fn printAst(self: *const Printer, allocator: std.mem.Allocator, unit: Unit) void {
+pub fn printAst(self: *const Printer, allocator: std.mem.Allocator, unit: *const Unit) void {
     self.printColor("\n=== AST (<Yellow:{d}>) ===\n", .{unit.ast.items.len});
     var depth_time: std.ArrayList(usize) = .empty;
     defer depth_time.deinit(allocator);

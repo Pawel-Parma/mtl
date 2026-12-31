@@ -8,33 +8,34 @@ const Diagnostic = @import("diagnostic.zig");
 
 const Parser = @This();
 allocator: std.mem.Allocator,
-unit: Unit,
+unit: *const Unit,
 
 ast: Node.Nodes,
 current: usize,
-diagnostics: Diagnostic.Diagnostics,
+diagnostics: *Diagnostic.Diagnostics,
 
 pub const Error = error{
     ParsingFailed,
 } || std.mem.Allocator.Error;
 
-pub fn init(allocator: std.mem.Allocator, unit: Unit) Parser {
+pub fn init(allocator: std.mem.Allocator, unit: *const Unit, diagnostics: *Diagnostic.Diagnostics) Parser {
     return .{
         .allocator = allocator,
         .unit = unit,
         .ast = .empty,
         .current = 0,
-        .diagnostics = .empty,
+        .diagnostics = diagnostics,
     };
 }
 
 pub fn parse(self: *Parser) Error!void {
-    try self.ensureAstCapacity();
+    try self.ast.ensureTotalCapacity(self.allocator, self.unit.tokens.items.len / 8 * 10);
     while (!self.isAtEnd()) {
         self.parseTopLevelStatement() catch {
             self.synchronizeTopLevel();
         };
     }
+
     if (self.diagnostics.items.len != 0) {
         return Error.ParsingFailed;
     }
@@ -46,7 +47,7 @@ fn parseTopLevelStatement(self: *Parser) Error!void {
         .Var, .Const => try self.parseDeclaration(),
         .Fn => try self.parseFunction(),
         .Pub => try self.parsePub(),
-        .Comment, .DocComment, .TopLevelDocComment => self.parseTopLevelComment(),
+        .DocComment, .TopLevelDocComment => self.parseTopLevelComment(),
         else => self.reportError("Unexpected top level token <Cyan:{any}>\n", .{token.kind}),
     };
 }
@@ -59,16 +60,13 @@ fn parseStatement(self: *Parser) Error!void {
         .Return => try self.parseReturn(),
         .Underscore => try self.parseUnderscore(),
         .Identifier, .At => try self.parseExpressionStatement(),
-        .Comment, .DocComment => self.parseComment(),
+        .DocComment => self.parseComment(),
         else => self.reportError("Unexpected token <Cyan:{any}>\n", .{token.kind}),
     };
 }
-inline fn ensureAstCapacity(self: *Parser) !void {
-    try self.ast.ensureTotalCapacity(self.allocator, self.unit.tokens.items.len);
-}
 
 inline fn isComment(kind: Token.Kind) bool {
-    return kind == .Comment or kind == .DocComment;
+    return kind == .DocComment;
 }
 
 inline fn index(self: *Parser) usize {
@@ -171,6 +169,10 @@ inline fn pushNodes(self: *Parser, nodes: []const Node) !void {
     try self.ast.appendSlice(self.allocator, nodes);
 }
 
+inline fn inserNode(self: *Parser, idx: usize, node: Node) !void {
+    try self.ast.insert(self.allocator, idx, node);
+}
+
 inline fn lastPushedIndex(self: *Parser) usize {
     return @intCast(self.ast.items.len - 1);
 }
@@ -233,8 +235,7 @@ fn parseDeclaration(self: *Parser) !void {
     };
     if (token.kind == .Colon) {
         try self.pushNode(.{ .kind = .Expression, .children = 1 });
-        const expression = try self.parseExpressionWithPrecedence(Token.Precedence.Lowest);
-        try self.pushNodes(expression);
+        try self.parseExpressionWithPrecedence(Token.Precedence.Lowest);
         try self.expect(.Equals);
     } else {
         try self.pushNode(makeLeaf(.Expression, null));
@@ -368,8 +369,7 @@ fn parseExpressionStatement(self: *Parser) !void {
             const token_next = self.peekNext();
             switch (token_next.kind) {
                 .ParenLeft => {
-                    const expression = try self.parseExpressionWithPrecedence(Token.Precedence.Lowest);
-                    try self.pushNodes(expression);
+                    try self.parseExpressionWithPrecedence(Token.Precedence.Lowest);
                 },
                 .Equals, .PlusEquals, .MinusEquals, .StarEquals, .SlashEquals, .PercentEquals => {
                     try self.pushNode(.{ .kind = .Mutation, .children = 3 });
@@ -402,7 +402,7 @@ fn parseExpressionStatement(self: *Parser) !void {
             try self.pushNode(makeLeaf(.Identifier, identifier_index));
 
             try self.expect(.ParenLeft);
-            try self.pushNodes(try self.parseArguments());
+            try self.parseArguments();
             try self.expect(.ParenRight);
         },
         else => unreachable,
@@ -413,58 +413,53 @@ fn parseExpressionStatement(self: *Parser) !void {
 
 inline fn parseExpression(self: *Parser) !void {
     try self.pushNode(.{ .kind = .Expression, .children = 1 });
-    const expression = try self.parseExpressionWithPrecedence(Token.Precedence.Lowest);
-    try self.pushNodes(expression);
+    try self.parseExpressionWithPrecedence(Token.Precedence.Lowest);
 }
 
-fn parseExpressionWithPrecedence(self: *Parser, precedence: Token.Precedence) Error![]Node {
-    var left = try self.parsePrefix();
+fn parseExpressionWithPrecedence(self: *Parser, precedence: Token.Precedence) Error!void {
+    const left_start = self.ast.items.len;
+    try self.parsePrefix();
     while (!self.isAtEnd()) {
         const next = self.peek();
         const next_precedence = next.precedence();
         if (next_precedence == .Lowest or next_precedence.lessThan(precedence) or (next_precedence == precedence and next.associativity() == .Left)) {
             break;
         }
-        left = try self.parseInfixOrSuffix(left);
+        try self.parseInfixOrSuffix(left_start);
     }
-    return left;
 }
 
-fn parsePrefix(self: *Parser) Error![]Node {
+fn parsePrefix(self: *Parser) Error!void {
     const start_index = self.index();
     const token = self.peek();
     const token_index = self.advanceGetIndex();
     switch (token.kind) {
         .Identifier, .IntegerLiteral, .FloatLiteral, .BoolLiteral => {
-            return self.nodesToHeapSlice(makeLeaf(Node.Kind.fromTokenKind(token.kind), token_index));
+            try self.pushNode(makeLeaf(Node.Kind.fromTokenKind(token.kind), token_index));
         },
         .Minus, .Not => {
             const kind: Node.Kind = switch (token.kind) {
                 .Minus => .UnaryMinus,
                 else => Node.Kind.fromTokenKind(token.kind),
             };
-            const node = Node{ .kind = kind, .children = 1, .token_index = token_index };
-            const expression = try self.parseExpressionWithPrecedence(Token.Precedence.Prefix);
-            return self.nodesToHeapSlice(.{ node, expression });
+            try self.pushNode(.{ .kind = kind, .children = 1, .token_index = token_index });
+            try self.parseExpressionWithPrecedence(Token.Precedence.Prefix);
         },
         .ParenLeft => {
-            const grouping = Node{ .kind = .Grouping, .children = 1, .token_index = token_index };
-            const expression = try self.parseExpressionWithPrecedence(Token.Precedence.Lowest);
+            try self.pushNode(.{ .kind = .Grouping, .children = 1, .token_index = token_index });
+            try self.parseExpressionWithPrecedence(Token.Precedence.Lowest);
             try self.expect(.ParenRight);
-            return self.nodesToHeapSlice(.{ grouping, expression });
         },
         .At => {
-            const builtin_node = Node{ .kind = .Builtin, .children = 2 };
+            try self.pushNode(.{ .kind = .Builtin, .children = 2 });
 
             const identifier_index = self.index();
             try self.expect(.Identifier);
-            const identifier_node = makeLeaf(.Identifier, identifier_index);
+            try self.pushNode(makeLeaf(.Identifier, identifier_index));
 
             try self.expect(.ParenLeft);
-            const arguments = try self.parseArguments();
+            try self.parseArguments();
             try self.expect(.ParenRight);
-
-            return self.nodesToHeapSlice(.{ builtin_node, identifier_node, arguments });
         },
         else => {
             self.current = start_index;
@@ -473,7 +468,7 @@ fn parsePrefix(self: *Parser) Error![]Node {
     }
 }
 
-fn parseInfixOrSuffix(self: *Parser, left: []Node) ![]Node {
+fn parseInfixOrSuffix(self: *Parser, left_idx: usize) !void {
     const start_index = self.index();
     const token = self.peek();
     const token_index = self.advanceGetIndex();
@@ -483,15 +478,13 @@ fn parseInfixOrSuffix(self: *Parser, left: []Node) ![]Node {
                 .Minus => .BinaryMinus,
                 else => Node.Kind.fromTokenKind(token.kind),
             };
-            const operator = Node{ .kind = kind, .children = 2, .token_index = token_index };
-            const expression = try self.parseExpressionWithPrecedence(token.precedence());
-            return self.nodesToHeapSlice(.{ operator, left, expression });
+            try self.inserNode(left_idx, .{ .kind = kind, .children = 2, .token_index = token_index });
+            try self.parseExpressionWithPrecedence(token.precedence());
         },
         .ParenLeft => {
-            const call = Node{ .kind = .Call, .children = 2, .token_index = token_index };
-            const arguments = try self.parseArguments();
+            try self.inserNode(left_idx, .{ .kind = .Call, .children = 2, .token_index = token_index });
+            try self.parseArguments();
             try self.expect(.ParenRight);
-            return self.nodesToHeapSlice(.{ call, left, arguments });
         },
         else => {
             self.current = start_index;
@@ -500,13 +493,13 @@ fn parseInfixOrSuffix(self: *Parser, left: []Node) ![]Node {
     }
 }
 
-fn parseArguments(self: *Parser) ![]Node {
-    var arguments: std.ArrayList(Node) = .empty;
-    try arguments.append(self.allocator, .{ .kind = .Arguments, .children = 0 });
+fn parseArguments(self: *Parser) !void {
+    const idx = self.ast.items.len;
+    try self.pushNode(.{ .kind = .Arguments, .children = 0 });
 
     var children: usize = 0;
     if (!self.isAtEnd() and self.peek().kind != .ParenRight) {
-        try self.parseArgument(&arguments);
+        try self.parseArgument();
         children += 1;
     }
     while (!self.isAtEnd() and self.peek().kind == .Comma) {
@@ -514,7 +507,7 @@ fn parseArguments(self: *Parser) ![]Node {
         if (!self.isAtEnd() and self.peek().kind == .ParenRight) {
             break;
         }
-        try self.parseArgument(&arguments);
+        try self.parseArgument();
         children += 1;
     }
 
@@ -522,13 +515,11 @@ fn parseArguments(self: *Parser) ![]Node {
         self.advance();
     }
 
-    arguments.items[0].children = children;
-    return arguments.items;
+    self.ast.items[idx].children = children;
 }
 
-fn parseArgument(self: *Parser, arguments: *std.ArrayList(Node)) !void {
-    try arguments.append(self.allocator, .{ .kind = .Argument, .children = 1 });
-    try arguments.append(self.allocator, .{ .kind = .Expression, .children = 1 });
-    const expression = try self.parseExpressionWithPrecedence(Token.Precedence.Lowest);
-    try arguments.appendSlice(self.allocator, expression);
+fn parseArgument(self: *Parser) !void {
+    try self.pushNode(.{ .kind = .Argument, .children = 1 });
+    try self.pushNode(.{ .kind = .Expression, .children = 1 });
+    try self.parseExpressionWithPrecedence(Token.Precedence.Lowest);
 }
