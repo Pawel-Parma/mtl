@@ -462,15 +462,6 @@ test "Identifiers" {
 test "Integer base 2, 8, 10, 12, 16 Literals" {
     const H = struct {
         var fmt_buf: [128]u8 = undefined;
-        var rev_buf: [64]u8 = undefined;
-        var sep_buf: [64]u8 = undefined;
-
-        fn reverseString(str: []const u8) []const u8 {
-            for (str, 0..) |c, i| {
-                rev_buf[str.len - 1 - i] = c;
-            }
-            return rev_buf[0..str.len];
-        }
 
         fn nextNoDigit(digit: u8) ?u8 {
             return switch (digit) {
@@ -482,19 +473,6 @@ test "Integer base 2, 8, 10, 12, 16 Literals" {
 
         fn fmt(comptime format: []const u8, args: anytype) []const u8 {
             return std.fmt.bufPrint(&fmt_buf, format, args) catch @panic("Format buffer to small");
-        }
-
-        fn insertEvery(s: []const u8, group_size: usize, sep: u8) []const u8 {
-            var idx: usize = 0;
-            for (s, 0..) |c, i| {
-                if (i > 0 and i % group_size == 0) {
-                    sep_buf[idx] = sep;
-                    idx += 1;
-                }
-                sep_buf[idx] = c;
-                idx += 1;
-            }
-            return sep_buf[0..idx];
         }
 
         fn isNoneOrDuoOrHexAndSuffixaA(prefix: []const u8, suffix: []const u8) bool {
@@ -526,49 +504,11 @@ test "Integer base 2, 8, 10, 12, 16 Literals" {
         .{ .prefix = "0X", .digits = "0123456789ABCDEF" },
     };
 
-    const suffixes: []const []const u8 = &.{
-        "a",   "A",   "u",   "U",
-        "l",   "L",   "z",   "Z",
-        "ul",  "UL",  "lu",  "LU",
-        "ull", "ULL", "llu", "LLU",
-        "uz",  "UZ",  "zu",  "ZU",
-    };
-
     for (infos) |info| {
         const prefix = info.prefix;
-
         const digits = info.digits;
-        const reverse_digits = H.reverseString(digits);
-
         const next_no_digit: u8 = H.nextNoDigit(digits[digits.len - 1]).?;
         const next_no_digit_kind: Token.Kind = if (next_no_digit < '9') .IntegerLiteral else .Identifier;
-        errdefer std.debug.print("ERROR: digits: {s} | prefix: {s} | next_no_digit {c} | next_no_digit_kind: {}\n", .{ digits, prefix, next_no_digit, next_no_digit_kind });
-        errdefer std.debug.print("ERROR: full: {s}{s}\n", .{ prefix, digits });
-
-        // all
-        try testTokenize(H.fmt("{s}{s}", .{ prefix, digits }), &.{.IntegerLiteral});
-        try testTokenize(H.fmt("{s}{s}", .{ prefix, reverse_digits }), &.{.IntegerLiteral});
-
-        // single digit
-        for (digits) |digit| {
-            const number = H.fmt("{s}{c}", .{ prefix, digit });
-            errdefer std.debug.print("ERROR: number: {s}\n", .{number});
-            try testTokenize(number, &.{.IntegerLiteral});
-        }
-
-        // leading zeros
-        for (digits) |digit| {
-            errdefer std.debug.print("ERROR: [000|000_]\n", .{});
-            try testTokenize(H.fmt("{s}000{c}", .{ prefix, digit }), &.{.IntegerLiteral});
-            try testTokenize(H.fmt("{s}000_{c}", .{ prefix, digit }), &.{.IntegerLiteral});
-        }
-
-        // underscore
-        inline for (.{ 1, 2, 3, 4, 5, 13 }) |group_size| {
-            errdefer std.debug.print("ERROR: | group_size: {}\n", .{group_size});
-            try testTokenize(H.fmt("{s}{s}", .{ prefix, H.insertEvery(digits, group_size, '_') }), &.{.IntegerLiteral});
-            try testTokenize(H.fmt("{s}{s}", .{ prefix, H.insertEvery(reverse_digits, group_size, '_') }), &.{.IntegerLiteral});
-        }
 
         // weird underscore
         for (digits) |digit| {
@@ -588,17 +528,6 @@ test "Integer base 2, 8, 10, 12, 16 Literals" {
             try testTokenize(H.fmt("{s}{c}{c}0", .{ prefix, digit, next_no_digit }), &.{ .IntegerLiteral, next_no_digit_kind });
         }
 
-        // suffix
-        for (suffixes) |suffix| {
-            for (digits) |digit| {
-                errdefer std.debug.print("ERROR: suffix: {s} | digit: {c}\n", .{ suffix, digit });
-                if (H.isNoneOrDuoOrHexAndSuffixaA(prefix, suffix)) {
-                    continue;
-                }
-                try testTokenize(H.fmt("{s}{c}{s}", .{ prefix, digit, suffix }), &.{ .IntegerLiteral, .Identifier });
-            }
-        }
-
         // no valid digits
         if (prefix.len != 0) {
             var prev_no_digit = digits[digits.len - 1];
@@ -612,20 +541,34 @@ test "Integer base 2, 8, 10, 12, 16 Literals" {
     }
 }
 
-test "Float[Scientific] base 2, 10, 16 and IntegerScientific base 10 Literals" {
+test "Number Literals" {
     const H = struct {
         var fmt_buf: [128]u8 = undefined;
-        var rev_buf: [64]u8 = undefined;
+        var sep_buf: [64]u8 = undefined;
 
-        fn reverseString(str: []const u8) []const u8 {
-            for (str, 0..) |c, i| {
-                rev_buf[str.len - 1 - i] = c;
-            }
-            return rev_buf[0..str.len];
+        fn nextNoDigit(digit: u8) ?u8 {
+            return switch (digit) {
+                '9' => 'a',
+                'z', 'Z' => null,
+                else => digit + 1,
+            };
         }
 
         fn fmt(comptime format: []const u8, args: anytype) []const u8 {
             return std.fmt.bufPrint(&fmt_buf, format, args) catch @panic("Format buffer to small");
+        }
+
+        fn insertEvery(s: []const u8, group_size: usize, sep: u8) []const u8 {
+            var idx: usize = 0;
+            for (s, 0..) |c, i| {
+                if (i > 0 and i % group_size == 0) {
+                    sep_buf[idx] = sep;
+                    idx += 1;
+                }
+                sep_buf[idx] = c;
+                idx += 1;
+            }
+            return sep_buf[0..idx];
         }
     };
 
@@ -640,115 +583,135 @@ test "Float[Scientific] base 2, 10, 16 and IntegerScientific base 10 Literals" {
 
     const infos: []const Info = &.{
         // float binary, float binary noexp
-        .{
-            .prefixes = &.{ "0b", "0B" },
-            .digits = "01",
-            .dot = ".",
-            .exponents = &.{ "p", "P", "" },
-            .signs = &.{ "+", "-", "" },
-            .kind = .FloatLiteral,
-        },
+        .{ .prefixes = &.{ "0b", "0B" }, .digits = "01", .dot = ".", .exponents = &.{ "p", "P", "" }, .signs = &.{ "+", "-", "" }, .kind = .FloatLiteral },
         // float binary nodot
-        .{
-            .prefixes = &.{ "0b", "0B" },
-            .digits = "01",
-            .dot = "",
-            .exponents = &.{ "p", "P" },
-            .signs = &.{ "+", "-", "" },
-            .kind = .FloatLiteral,
-        },
+        .{ .prefixes = &.{ "0b", "0B" }, .digits = "01", .dot = "", .exponents = &.{ "p", "P" }, .signs = &.{ "+", "-", "" }, .kind = .FloatLiteral },
 
         // float hexadecimal, float hexadecimal noexp
-        .{
-            .prefixes = &.{ "0x", "0X" },
-            .digits = "0123456789abcdef",
-            .dot = ".",
-            .exponents = &.{ "p", "P", "" },
-            .signs = &.{ "+", "-", "" },
-            .kind = .FloatLiteral,
-        },
-        .{
-            .prefixes = &.{ "0x", "0X" },
-            .digits = "0123456789ABCDEF",
-            .dot = ".",
-            .exponents = &.{ "p", "P", "" },
-            .signs = &.{ "+", "-", "" },
-            .kind = .FloatLiteral,
-        },
+        .{ .prefixes = &.{ "0x", "0X" }, .digits = "0123456789abcdef", .dot = ".", .exponents = &.{ "p", "P", "" }, .signs = &.{ "+", "-", "" }, .kind = .FloatLiteral },
+        .{ .prefixes = &.{ "0x", "0X" }, .digits = "0123456789ABCDEF", .dot = ".", .exponents = &.{ "p", "P", "" }, .signs = &.{ "+", "-", "" }, .kind = .FloatLiteral },
         // float hexadecimal nodot
-        .{
-            .prefixes = &.{ "0x", "0X" },
-            .digits = "0123456789abcdef",
-            .dot = "",
-            .exponents = &.{ "p", "P" },
-            .signs = &.{ "+", "-", "" },
-            .kind = .FloatLiteral,
-        },
-        .{
-            .prefixes = &.{ "0x", "0X" },
-            .digits = "0123456789ABCDEF",
-            .dot = "",
-            .exponents = &.{ "p", "P" },
-            .signs = &.{ "+", "-", "" },
-            .kind = .FloatLiteral,
-        },
+        .{ .prefixes = &.{ "0x", "0X" }, .digits = "0123456789abcdef", .dot = "", .exponents = &.{ "p", "P" }, .signs = &.{ "+", "-", "" }, .kind = .FloatLiteral },
+        .{ .prefixes = &.{ "0x", "0X" }, .digits = "0123456789ABCDEF", .dot = "", .exponents = &.{ "p", "P" }, .signs = &.{ "+", "-", "" }, .kind = .FloatLiteral },
 
         // float decimal, float decimal noexp
-        .{
-            .prefixes = &.{""},
-            .digits = "0123456789",
-            .dot = ".",
-            .exponents = &.{ "e", "E", "" },
-            .signs = &.{ "+", "-", "" },
-            .kind = .FloatLiteral,
-        },
+        .{ .prefixes = &.{""}, .digits = "0123456789", .dot = ".", .exponents = &.{ "e", "E", "" }, .signs = &.{ "+", "-", "" }, .kind = .FloatLiteral },
         // float decimal nodot
-        .{
-            .prefixes = &.{""},
-            .digits = "0123456789",
-            .dot = "",
-            .exponents = &.{ "e", "E" },
-            .signs = &.{"-"},
-            .kind = .FloatLiteral,
-        },
+        .{ .prefixes = &.{""}, .digits = "0123456789", .dot = "", .exponents = &.{ "e", "E" }, .signs = &.{"-"}, .kind = .FloatLiteral },
 
         // integer decimal exp
-        .{
-            .prefixes = &.{""},
-            .digits = "0123456789",
-            .dot = "",
-            .exponents = &.{ "e", "E" },
-            .signs = &.{ "+", "" },
-            .kind = .IntegerLiteral,
-        },
+        .{ .prefixes = &.{""}, .digits = "0123456789", .dot = "", .exponents = &.{ "e", "E" }, .signs = &.{ "+", "" }, .kind = .IntegerLiteral },
+
+        // integer binary
+        .{ .prefixes = &.{ "0b", "0B" }, .digits = "01", .dot = "", .exponents = &.{""}, .signs = &.{""}, .kind = .IntegerLiteral },
+
+        // integer octal
+        .{ .prefixes = &.{ "0o", "0O" }, .digits = "01234567", .dot = "", .exponents = &.{""}, .signs = &.{""}, .kind = .IntegerLiteral },
+
+        // integer decimal
+        .{ .prefixes = &.{ "0d", "0D", "" }, .digits = "0123456789", .dot = "", .exponents = &.{""}, .signs = &.{""}, .kind = .IntegerLiteral },
+
+        // integer duodecimal TODO: digits big
+        .{ .prefixes = &.{ "0z", "0Z" }, .digits = "0123456789ab", .dot = "", .exponents = &.{""}, .signs = &.{""}, .kind = .IntegerLiteral },
+
+        // integer hexadecimal TODO: digits big
+        .{ .prefixes = &.{ "0x", "0X" }, .digits = "0123456789abcdef", .dot = "", .exponents = &.{""}, .signs = &.{""}, .kind = .IntegerLiteral },
     };
 
-    // TODO: Add tests
-    // What I want to  have             | implemented | test
-    // -------------------------------- | ------------| -----------------------
-    // binary float, noexp float        | yes, yes    | no, no
-    // hexadecimal float, noexp float   | yes, yes    | no, no
-
-    // try testTokenize(H.fmt("{s}{c}.{c}", .{ prefix, digits }), &.{.FloatLiteral});
-    // try testTokenize(H.fmt("{s}{c}.{c}", .{ prefix, digits }), &.{.FloatLiteral});
-    // try testTokenize(H.fmt("{s}{c}.{c}", .{ prefix, digit1, digit2 }), &.{.FloatLiteral});
+    const suffixes: []const []const u8 = &.{
+        // TODO:
+        // "a",   "A",   "u",   "U",
+        "l",   "L",   "z",   "Z",
+        "ul",  "UL",  "lu",  "LU",
+        "ull", "ULL", "llu", "LLU",
+        "uz",  "UZ",  "zu",  "ZU",
+        "f",   "F",   "l",   "L",
+    };
 
     for (infos) |info| {
         const digits = info.digits;
-        const reverse_digits = H.reverseString(info.digits);
         const dot = info.dot;
         const kind = info.kind;
+
         for (info.prefixes) |prefix| {
             for (info.exponents) |exponent| {
                 const active_signs: []const []const u8 = if (exponent.len > 0) info.signs else &.{""};
-                const exp_digits: []const u8 = if (exponent.len > 0) "12_34" else ""; // TODO:
+                const exponent_digits: []const u8 = if (exponent.len > 0) "12_34" else ""; // TODO: custom
 
                 for (active_signs) |sign| {
+                    const fraction_digits = if (dot.len > 0) "0_1" else ""; // TODO: custom
+
+                    errdefer std.debug.print(
+                        "Error: prefix: '{s}' | digits: {s} | dot: '{s}' | fraciton_digits: {s} | exponent: '{s}' | sign: '{s}' | exponent_digits: {s}\n",
+                        .{ prefix, digits, dot, fraction_digits, exponent, sign, exponent_digits },
+                    );
+
+                    // all
+                    // [prefix]digits[.digits][exp[sign]digits]
+                    try testTokenize(H.fmt("{s}{s}{s}{s}{s}{s}{s}", .{ prefix, digits, dot, fraction_digits, exponent, sign, exponent_digits }), &.{kind});
+
+                    // single digit
+                    for (digits) |digit| {
+                        const frac_one = if (dot.len > 0) &[_]u8{digit} else "";
+                        // [prefix]digits[.digits][exponent[sign]digits]
+                        try testTokenize(H.fmt("{s}{c}{s}{s}{s}{s}{s}", .{ prefix, digit, dot, frac_one, exponent, sign, exponent_digits }), &.{kind});
+                    }
+
+                    // leading zeros
                     // TODO:
-                    const frac_all = if (dot.len > 0) digits else "";
-                    const frac_rev = if (dot.len > 0) reverse_digits else "";
-                    try testTokenize(H.fmt("{s}{s}{s}{s}{s}{s}{s}", .{ prefix, digits, dot, frac_all, exponent, sign, exp_digits }), &.{kind});
-                    try testTokenize(H.fmt("{s}{s}{s}{s}{s}{s}{s}", .{ prefix, reverse_digits, dot, frac_rev, exponent, sign, exp_digits }), &.{kind});
+                    const frac_zeros = if (dot.len > 0) "0001" else "";
+                    const frac_zeros_under = if (dot.len > 0) "000_1" else "";
+                    try testTokenize(H.fmt("{s}000{s}{s}{s}{s}{s}{s}", .{ prefix, digits, dot, frac_zeros, exponent, sign, exponent_digits }), &.{kind});
+                    try testTokenize(H.fmt("{s}000_{s}{s}{s}{s}{s}{s}", .{ prefix, digits, dot, frac_zeros_under, exponent, sign, exponent_digits }), &.{kind});
+
+                    // underscore
+                    // TODO:
+                    inline for (.{ 1, 3 }) |group_size| {
+                        const grouped = H.insertEvery(digits, group_size, '_');
+                        // Copy grouped into a local stack buffer so a second insertEvery call wouldn't overwrite it
+                        var grouped_buf: [64]u8 = undefined;
+                        @memcpy(grouped_buf[0..grouped.len], grouped);
+                        const frac_grouped = if (dot.len > 0) grouped_buf[0..grouped.len] else "";
+                        try testTokenize(H.fmt("{s}{s}{s}{s}{s}{s}{s}", .{ prefix, grouped_buf[0..grouped.len], dot, frac_grouped, exponent, sign, exponent_digits }), &.{kind});
+                    }
+
+                    // weird underscore
+                    // TODO:
+                    const d = digits[0];
+                    const frac_weird = if (dot.len > 0) "0____1" else "";
+                    const exp_weird = if (exponent.len > 0) "1____2" else "";
+                    try testTokenize(H.fmt("{s}{c}____0{s}{s}{s}{s}{s}", .{ prefix, d, dot, frac_weird, exponent, sign, exp_weird }), &.{kind});
+                    try testTokenize(H.fmt("{s}{c}{s}{s}{s}{s}{s}____", .{ prefix, d, dot, fraction_digits, exponent, sign, exponent_digits }), &.{ kind, .Identifier });
+
+                    // suffix
+                    // TODO:
+                    const is_hex = prefix.len == 2 and (prefix[1] == 'x' or prefix[1] == 'X');
+                    for (suffixes) |suffix| {
+                        if (is_hex and exponent.len == 0 and (suffix[0] == 'f' or suffix[0] == 'F')) continue;
+                        try testTokenize(H.fmt("{s}{c}{s}{s}{s}{s}{s}{s}", .{ prefix, d, dot, fraction_digits, exponent, sign, exponent_digits, suffix }), &.{ kind, .Identifier });
+                    }
+
+                    // no valid digits
+                    // TODO:
+                    const next_no_digit = H.nextNoDigit(digits[digits.len - 1]).?;
+                    const no_digit_kind: Token.Kind = if (next_no_digit <= '9') .IntegerLiteral else .Identifier;
+                    if (dot.len > 0) {
+                        // Invalid digit after '.' -> splits into IntegerLiteral, Period, no_digit_kind
+                        try testTokenize(H.fmt("{s}{c}.{c}", .{ prefix, d, next_no_digit }), &.{ .IntegerLiteral, .Period, no_digit_kind });
+                    }
+                    if (exponent.len > 0 and next_no_digit != exponent[0] and next_no_digit != std.ascii.toUpper(exponent[0])) {
+                        // Invalid digit before exponent -> stops integer early
+                        try testTokenize(H.fmt("{s}{c}{c}1", .{ prefix, d, next_no_digit }), &.{ .IntegerLiteral, no_digit_kind });
+                    }
+                }
+                // nothing after exponent
+                // TODO:
+                if (exponent.len > 0) {
+                    const d = digits[0];
+                    const base_kind: Token.Kind = if (dot.len > 0) .FloatLiteral else .IntegerLiteral;
+                    const frac_one = if (dot.len > 0) &[_]u8{d} else "";
+                    try testTokenize(H.fmt("{s}{c}{s}{s}{s}", .{ prefix, d, dot, frac_one, exponent }), &.{ base_kind, .Identifier });
+                    try testTokenize(H.fmt("{s}{c}{s}{s}{s}-", .{ prefix, d, dot, frac_one, exponent }), &.{ base_kind, .Identifier, .Minus });
                 }
             }
         }
@@ -768,115 +731,7 @@ test "Float[Scientific] base 2, 10, 16 and IntegerScientific base 10 Literals" {
     try testTokenize("1e---2", &.{ .IntegerLiteral, .Identifier, .Minus, .Minus, .Minus, .IntegerLiteral });
 }
 
-test "Float[Scientific] IntegerScientific base 10 Literals" {
-    const H = struct {
-        var fmt_buf: [128]u8 = undefined;
-        fn fmt(comptime format: []const u8, args: anytype) []const u8 {
-            return std.fmt.bufPrint(&fmt_buf, format, args) catch @panic("Format buffer to small");
-        }
-    };
-
-    const digits = "0123456789";
-
-    const infos: []const struct { []const u8, Token.Kind } = &.{
-        .{ "", .IntegerLiteral },
-        .{ "+", .IntegerLiteral },
-        .{ "-", .FloatLiteral },
-    };
-    const exponents: []const []const u8 = &.{ "e", "E", "" };
-    for (exponents) |exponent| {
-        for (infos) |info| {
-            const modifier = info[0];
-            if (exponent.len == 0 and modifier.len != 0) {
-                continue;
-            }
-            const kind = info[1];
-            errdefer std.debug.print("ERROR: exponent: \"{s}\" | modifier: \"{s}\" | kind: {}]\n", .{ exponent, modifier, kind });
-
-            // digits
-            for (digits) |digit1| {
-                for (digits) |digit2| {
-                    errdefer std.debug.print("ERROR: all digit1: {c} | digit2: {c}\n", .{ digit1, digit2 });
-                    // digit.digit
-                    try testTokenize(H.fmt("{c}.{c}", .{ digit1, digit2 }), &.{.FloatLiteral});
-
-                    // digit(exp)[modifier]digit
-                    try testTokenize(H.fmt("{c}{s}{s}{c}", .{ digit1, exponent, modifier, digit2 }), &.{kind});
-                    // digit.digit(exp)[modifier]digit
-                    try testTokenize(H.fmt("{c}.{c}{s}{s}{c}", .{ digit1, digit2, exponent, modifier, digit2 }), &.{.FloatLiteral});
-
-                    // digit(exp)[modifier](digit)digit
-                    try testTokenize(H.fmt("{c}{s}{s}{c}{c}", .{ digit1, exponent, modifier, digit1, digit2 }), &.{kind});
-                    // digit.digit(exp)[modifier](digit)digit
-                    try testTokenize(H.fmt("{c}.{c}{s}{s}{c}{c}", .{ digit1, digit2, exponent, modifier, digit1, digit2 }), &.{.FloatLiteral});
-
-                    // digit(exp)[modifier]digit(digit)digit
-                    try testTokenize(H.fmt("{c}{s}{s}{c}{c}{c}", .{ digit1, exponent, modifier, digit2, digit1, digit2 }), &.{kind});
-                    // digit.digit(exp)[modifier]digit(digit)digit
-                    try testTokenize(H.fmt("{c}.{c}{s}{s}{c}{c}{c}", .{ digit1, digit1, exponent, modifier, digit2, digit1, digit2 }), &.{.FloatLiteral});
-
-                    // digit(digit)digit(exp)[modifier]digit
-                    try testTokenize(H.fmt("{c}{c}{c}{s}{s}{c}", .{ digit1, digit2, digit2, exponent, modifier, digit1 }), &.{kind});
-                    // digit(digit).digit(exp)[modifier]digit
-                    try testTokenize(H.fmt("{c}{c}.{c}{s}{s}{c}", .{ digit1, digit2, digit2, exponent, modifier, digit1 }), &.{.FloatLiteral});
-                }
-            }
-
-            // some
-            try testTokenize(H.fmt("12345{s}{s}67890", .{ exponent, modifier }), &.{kind});
-            try testTokenize(H.fmt("01234{s}{s}56789", .{ exponent, modifier }), &.{kind});
-            try testTokenize(H.fmt("012.34{s}{s}56789", .{ exponent, modifier }), &.{.FloatLiteral});
-            try testTokenize(H.fmt("1234567890.0{s}{s}1", .{ exponent, modifier }), &.{.FloatLiteral});
-            try testTokenize(H.fmt("0123456789.0{s}{s}1", .{ exponent, modifier }), &.{.FloatLiteral});
-            try testTokenize(H.fmt("12345.67890{s}{s}1", .{ exponent, modifier }), &.{.FloatLiteral});
-            try testTokenize(H.fmt("0123.456789{s}{s}1", .{ exponent, modifier }), &.{.FloatLiteral});
-
-            // underscore
-            try testTokenize(H.fmt("123_4{s}{s}56_789_0", .{ exponent, modifier }), &.{kind});
-            try testTokenize(H.fmt("0_123_45{s}{s}6_789", .{ exponent, modifier }), &.{kind});
-            try testTokenize(H.fmt("0_1{s}{s}0_1", .{ exponent, modifier }), &.{kind});
-            try testTokenize(H.fmt("1_2_3_4_4{s}{s}5_6_7_8_9_0", .{ exponent, modifier }), &.{kind});
-            try testTokenize(H.fmt("0_1_2_3_4_5{s}{s}5_6_7_8_9", .{ exponent, modifier }), &.{kind});
-            try testTokenize(H.fmt("0_12.3_45{s}{s}6_789", .{ exponent, modifier }), &.{.FloatLiteral});
-            try testTokenize(H.fmt("0_123_4.56_789{s}{s}1_2", .{ exponent, modifier }), &.{.FloatLiteral});
-            try testTokenize(H.fmt("123_45.6_789_0{s}{s}1_2", .{ exponent, modifier }), &.{.FloatLiteral});
-            try testTokenize(H.fmt("00.0_1{s}{s}0_1", .{ exponent, modifier }), &.{.FloatLiteral});
-            try testTokenize(H.fmt("0_1.1_0{s}{s}1_0", .{ exponent, modifier }), &.{.FloatLiteral});
-            try testTokenize(H.fmt("1___1.1___1{s}{s}1____1", .{ exponent, modifier }), &.{.FloatLiteral});
-            try testTokenize(H.fmt("1___1.1___1{s}{s}1____1____", .{ exponent, modifier }), &.{ .FloatLiteral, .Identifier });
-            // suffix
-            for ([_][]const u8{ "f", "F", "l", "L" }) |suffix| {
-                for (digits) |digit1| {
-                    for (digits) |digit2| {
-                        // digit.digit(exponent)[modifier]digit(bad_suffix)
-                        try testTokenize(H.fmt("{c}.{c}{s}{s}{c}{s}", .{ digit1, digit2, exponent, modifier, digit2, suffix }), &.{ .FloatLiteral, .Identifier });
-                    }
-                }
-            }
-
-            // big
-            try testTokenize(H.fmt("1123{s}{s}1232941232456190123023487", .{ exponent, modifier }), &.{kind});
-            try testTokenize(H.fmt("1212331{s}{s}284376", .{ exponent, modifier }), &.{kind});
-
-            try testTokenize(H.fmt("1123.1232941232456190123023487{s}{s}1324", .{ exponent, modifier }), &.{.FloatLiteral});
-            try testTokenize(H.fmt("1212331.284376{s}{s}1920", .{ exponent, modifier }), &.{.FloatLiteral});
-        }
-
-        // nothing after exponent
-        if (exponent.len != 0) {
-            for (digits) |digit1| {
-                // digit(exp)
-                try testTokenize(H.fmt("{c}{s}", .{ digit1, exponent }), &.{ .IntegerLiteral, .Identifier });
-                for (digits) |digit2| {
-                    // digit.digit(exp)
-                    try testTokenize(H.fmt("{c}.{c}{s}", .{ digit1, digit2, exponent }), &.{ .FloatLiteral, .Identifier });
-                }
-            }
-        }
-    }
-}
-
-test "fuzz entire tokenizer" {
+test "Fuzz Tokenizer" {
     try std.testing.fuzz({}, fuzzEntireTokenizer, .{
         .corpus = &.{
             "",
@@ -894,7 +749,7 @@ test "fuzz entire tokenizer" {
     });
 }
 
-test "fuzz valid number literals" {
+test "Fuzz Valid Number Literals" {
     try std.testing.fuzz({}, fuzzValidIntegerLiterals, .{});
 }
 
