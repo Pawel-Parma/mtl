@@ -41,7 +41,6 @@ pub fn main(init: std.process.Init) u8 {
             printer.printColor(Args.help_text, .{});
         },
         .Compile => {
-            // TODO: change file_path ownership
             const file_path = args.getMainFilePath().?;
             var unit = Unit.init(io, std.Io.Dir.cwd(), arena_allocator, file_path) catch |err| {
                 printer.printError("Failed to read file: {any}\n", .{err});
@@ -50,31 +49,31 @@ pub fn main(init: std.process.Init) u8 {
             defer unit.deinit();
 
             var diagnostics: Diagnostic.Diagnostics = .empty;
-            errdefer printer.printDiagnostics(unit, diagnostics);
 
             var compiler = Compiler.init(io, arena_allocator, printer, &args, &unit, &diagnostics);
             const report = compiler.compile() catch |err| switch (err) {
                 error.OutOfMemory => {
                     printer.printError("Out of memory\n", .{});
+                    printer.printDiagnostics(&unit, diagnostics);
                     return Code.OutOfMemory.value();
                 },
                 error.ParsingFailed => {
                     printer.printError("Parsing failed\n", .{});
+                    printer.printDiagnostics(&unit, diagnostics);
                     return Code.ParsingFailed.value();
                 },
                 error.SemanticAnalysisFailed => {
                     printer.printError("Semantic analysis failed\n", .{});
+                    printer.printDiagnostics(&unit, diagnostics);
                     return Code.SemanticAnalysisFailed.value();
                 },
             };
 
-            if (args.options.debug) {
+            if (args.options.debug) { // TODO: could print in a better place
                 printer.printTokens(unit.buffer, unit.tokens);
                 printer.printAst(arena_allocator, &unit);
             }
 
-            // TODO: better throughput init
-            // align throughputs
             printer.printColor(
                 \\
                 \\Lines processed: <Cyan:{}> code <BrightBlack:({} total)>

@@ -139,7 +139,7 @@ pub fn pad(self: *const Printer, count: usize) void {
 }
 
 fn printErrorLocation2(
-    self: *Printer,
+    self: *const Printer,
     file_path: []const u8,
     line_number: usize,
     column: usize,
@@ -154,7 +154,7 @@ fn printErrorLocation2(
     self.printColor("{s}", .{msg});
 }
 
-fn printErrorUnderline(self: *Printer, column: usize, token: Token, line: []const u8) void {
+fn printErrorUnderline(self: *const Printer, column: usize, token: Token, line: []const u8) void {
     var i: usize = 0;
     while (i < column) : (i += 1) {
         self.print(" ", .{});
@@ -171,7 +171,7 @@ fn printErrorUnderline(self: *Printer, column: usize, token: Token, line: []cons
 }
 
 pub fn printSourceLine2(
-    self: *Printer,
+    self: *const Printer,
     msg: []const u8,
     file: *const Unit,
     token_: Token,
@@ -247,7 +247,7 @@ pub fn printSourceLine2(
 }
 
 pub fn printSourceLine(
-    self: *Printer,
+    self: *const Printer,
     comptime fmt: []const u8,
     args: anytype,
     unit: Unit,
@@ -264,7 +264,7 @@ pub fn printSourceLine(
     self.printSourceLine2(message, unit, token_, offset_token);
 }
 
-pub fn printDiagnostics(self: *Printer, unit: *const Unit, diagnostics: Diagnostic.Diagnostics) void {
+pub fn printDiagnostics(self: *const Printer, unit: *Unit, diagnostics: Diagnostic.Diagnostics) void {
     for (diagnostics.items) |diag| {
         self.printSourceLine2(diag.message, unit, diag.token, diag.offset);
     }
