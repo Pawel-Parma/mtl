@@ -1,7 +1,8 @@
-fn sqrt(x: u64) u64 {
- // TODO: 
- return x;
+fn sqrt(x: u64) u64 { 
+    // TODO:
+    return x; 
 }
+
 pub fn main() void {
  const a = 1;
  const b = 2;
@@ -12,3 +13,5 @@ pub fn main() void {
  _ = x1;
  _ = x2;
 }
+
+// a
