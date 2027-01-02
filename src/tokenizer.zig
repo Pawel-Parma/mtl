@@ -219,7 +219,7 @@ fn whitespaceToken(self: *Tokenizer) Token {
 
 fn charToken(self: *Tokenizer) Token {
     std.debug.assert(!self.isEnd());
-    const kind = Token.getCorrespondingKind(self.peek());
+    const kind = Token.Kind.getCorrespondingKind(self.peek());
     const start = self.advanceGetIndex();
     return .{ .kind = kind, .start = start, .end = self.index };
 }
@@ -230,9 +230,9 @@ fn charEqualsToken(self: *Tokenizer) Token {
     const start = self.advanceGetIndex();
     if (self.peek() == '=') {
         self.advance();
-        return .{ .kind = Token.getCorrespondingKindEquals(char), .start = start, .end = self.index };
+        return .{ .kind = Token.Kind.getCorrespondingKindEquals(char), .start = start, .end = self.index };
     }
-    return .{ .kind = Token.getCorrespondingKind(char), .start = start, .end = self.index };
+    return .{ .kind = Token.Kind.getCorrespondingKind(char), .start = start, .end = self.index };
 }
 
 fn slashToken(self: *Tokenizer) Token {
@@ -275,7 +275,7 @@ fn identifierToken(self: *Tokenizer) Token {
         self.advance();
     }
     const word = self.buffer[start..self.index];
-    const kind = Token.keywords.get(word) orelse Token.primitive_values.get(word) orelse .Identifier;
+    const kind = Token.Kind.getKeyword(word) orelse Token.Kind.getPrimitiveValue(word) orelse .Identifier;
     return .{ .kind = kind, .start = start, .end = self.index };
 }
 
@@ -416,7 +416,7 @@ test "Comments" {
 }
 
 test "Keywords" {
-    for (Token.keywords.keys(), Token.keywords.values()) |key, value| {
+    for (Token.Kind.keywords.keys(), Token.Kind.keywords.values()) |key, value| {
         try testTokenize(key, &.{value});
     }
 
@@ -428,15 +428,15 @@ test "Keywords" {
 test "Operators" {
     const operators: []const u8 = &.{ ':', '=', '+', '-', '*', '/', '%', '!', '&', '|', '^', '>', '<' };
     inline for (operators) |operator| {
-        try testTokenize(&.{operator}, &.{Token.getCorrespondingKind(operator)});
-        try testTokenize(&.{ operator, '=' }, &.{Token.getCorrespondingKindEquals(operator)});
+        try testTokenize(&.{operator}, &.{Token.Kind.getCorrespondingKind(operator)});
+        try testTokenize(&.{ operator, '=' }, &.{Token.Kind.getCorrespondingKindEquals(operator)});
     }
 }
 
 test "Symbols" {
     const operators: []const u8 = &.{ '(', ')', '{', '}', ',', '.', ';', '@', '_' };
     inline for (operators) |operator| {
-        try testTokenize(&.{operator}, &.{Token.getCorrespondingKind(operator)});
+        try testTokenize(&.{operator}, &.{Token.Kind.getCorrespondingKind(operator)});
     }
 }
 

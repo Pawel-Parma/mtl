@@ -51,6 +51,9 @@ pub fn init(io: std.Io, allocator: std.mem.Allocator) !Diagnostics {
 }
 
 pub fn deinit(self: *Diagnostics) void {
+    for (self.list.items) |item| {
+        item.deinit(self.allocator);
+    }
     self.list.deinit(self.allocator);
 }
 

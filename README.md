@@ -67,6 +67,7 @@ fn add(a: u8, b: u8) u8 {
 ```
 
 ## TODO:
+ - Add tests to ansi
  - Refactor printer, node, parser
  - Add tests to printer, parser
  - Refactor declaration, builtin, semantic 

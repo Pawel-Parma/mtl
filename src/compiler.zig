@@ -35,7 +35,7 @@ pub const Report = struct {
                     return w.print("{d:." ++ unit.precision ++ "}" ++ unit.suffix ++ " loc/s", .{loc_per_sec / unit.magnitude});
                 }
             }
-            return w.writeAll(" 0 loc/s");
+            return w.writeAll("0 loc/s");
         }
     };
 
@@ -101,7 +101,7 @@ pub fn compile(self: *Compiler, unit: *Unit, diagnostics: *Diagnostics) !Report 
     unit.all_scopes = semantic.all_scopes;
     const end_semantic_time = std.Io.Clock.now(clock, self.io);
 
-    const end_time = std.Io.Clock.now(.awake, self.io);
+    const end_time = std.Io.Clock.now(clock, self.io);
     return .{
         .processed_loc_total = tokenizer.processed_loc_total,
         .processed_loc_code = tokenizer.processed_loc_code,

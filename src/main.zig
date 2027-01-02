@@ -11,7 +11,7 @@ const Code = enum(u8) {
     Success = 0,
     OutOfMemory,
     ReadingFileFailed,
-    DiagnosticsInitializadionFailed,
+    DiagnosticsInitializationFailed,
     ParsingFailed,
     SemanticAnalysisFailed,
 
@@ -52,7 +52,7 @@ pub fn main(init: std.process.Init) u8 {
 
             var diagnostics: Diagnostics = Diagnostics.init(io, arena_allocator) catch |err| { // TODO: ?
                 printer.printError("Failed to initialize diagnostics: {any}\n", .{err});
-                return Code.DiagnosticsInitializadionFailed.value();
+                return Code.DiagnosticsInitializationFailed.value();
             };
             defer diagnostics.deinit();
             defer printer.printDiagnostics(&unit, diagnostics);
