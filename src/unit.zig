@@ -12,6 +12,8 @@ path: []const u8,
 buffer: []const u8,
 tokens: Token.Tokens = .empty,
 ast: std.ArrayList(Node) = .empty,
+all_scopes: Declaration.Scopes = .empty,
+global_scope: ?*Declaration.Scope = null,
 
 pub fn init(io: std.Io, dir: std.Io.Dir, allocator: std.mem.Allocator, file_path: []const u8) !Unit {
     return .{
@@ -32,6 +34,16 @@ pub fn initFromBuffer(allocator: std.mem.Allocator, path: []const u8, source: []
 pub fn deinit(self: *Unit) void {
     self.allocator.free(self.buffer);
     self.tokens.deinit(self.allocator);
+    self.ast.deinit(self.allocator);
+    for (self.all_scopes.items) |scope| {
+        scope.deinit();
+        self.allocator.destroy(scope);
+    }
+    self.all_scopes.deinit(self.allocator);
+    if (self.global_scope) |gs| {
+        gs.deinit();
+        self.allocator.destroy(gs);
+    }
 }
 
 pub fn getLine(buffer: []const u8, line_start: usize, default: usize) []const u8 {

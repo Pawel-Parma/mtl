@@ -2,14 +2,16 @@ const std = @import("std");
 
 const Args = @import("args.zig");
 const Printer = @import("printer.zig");
+const Padded = @import("padded.zig");
 const Unit = @import("unit.zig");
-const Diagnostic = @import("diagnostic.zig");
+const Diagnostics = @import("diagnostics.zig");
 const Compiler = @import("compiler.zig");
 
 const Code = enum(u8) {
     Success = 0,
     OutOfMemory,
     ReadingFileFailed,
+    DiagnosticsInitializadionFailed,
     ParsingFailed,
     SemanticAnalysisFailed,
 
@@ -48,47 +50,58 @@ pub fn main(init: std.process.Init) u8 {
             };
             defer unit.deinit();
 
-            var diagnostics: Diagnostic.Diagnostics = .empty;
+            var diagnostics: Diagnostics = Diagnostics.init(io, arena_allocator) catch |err| { // TODO: ?
+                printer.printError("Failed to initialize diagnostics: {any}\n", .{err});
+                return Code.DiagnosticsInitializadionFailed.value();
+            };
+            defer diagnostics.deinit();
+            defer printer.printDiagnostics(&unit, diagnostics);
 
-            var compiler = Compiler.init(io, arena_allocator, printer, &args, &unit, &diagnostics);
-            const report = compiler.compile() catch |err| switch (err) {
-                error.OutOfMemory => {
-                    printer.printError("Out of memory\n", .{});
-                    printer.printDiagnostics(&unit, diagnostics);
-                    return Code.OutOfMemory.value();
-                },
-                error.ParsingFailed => {
-                    printer.printError("Parsing failed\n", .{});
-                    printer.printDiagnostics(&unit, diagnostics);
-                    return Code.ParsingFailed.value();
-                },
-                error.SemanticAnalysisFailed => {
-                    printer.printError("Semantic analysis failed\n", .{});
-                    printer.printDiagnostics(&unit, diagnostics);
-                    return Code.SemanticAnalysisFailed.value();
-                },
+            var compiler = Compiler.init(io, arena_allocator);
+            const report = compiler.compile(&unit, &diagnostics) catch |err| {
+                if (args.options.debug) {
+                    if (unit.tokens.items.len > 0) printer.printTokens(unit.buffer, unit.tokens);
+                    if (unit.ast.items.len > 0) printer.printAst(arena_allocator, &unit);
+                    if (unit.global_scope != null) printer.printScopes(&unit);
+                }
+                switch (err) {
+                    error.OutOfMemory => {
+                        printer.printError("Out of memory\n", .{});
+                        return Code.OutOfMemory.value();
+                    },
+                    error.ParsingFailed => {
+                        printer.printError("Parsing failed\n", .{});
+                        return Code.ParsingFailed.value();
+                    },
+                    error.SemanticAnalysisFailed => {
+                        printer.printError("Semantic analysis failed\n", .{});
+                        return Code.SemanticAnalysisFailed.value();
+                    },
+                }
             };
 
-            if (args.options.debug) { // TODO: could print in a better place
+            if (args.options.debug) {
                 printer.printTokens(unit.buffer, unit.tokens);
                 printer.printAst(arena_allocator, &unit);
+                printer.printScopes(&unit);
             }
 
             printer.printColor(
                 \\
                 \\Lines processed: <Cyan:{}> code <BrightBlack:({} total)>
-                \\Total time:  <Green&Bold:{f}>   <BrightBlack:({f})>
-                \\  Tokenizer: <Blue:{f}>   <BrightBlack:({f})>
-                \\  Parser:    <Blue:{f}>   <BrightBlack:({f})>
-                \\  Semantic:  <Blue:{f}>   <BrightBlack:({f})>
+                \\Total time:  <Green&Bold:{f}> <BrightBlack:({f})>
+                \\  Tokenizer: <Blue:{f}> <BrightBlack:({f})>
+                \\  Parser:    <Blue:{f}> <BrightBlack:({f})>
+                \\  Semantic:  <Blue:{f}> <BrightBlack:({f})>
                 \\
             , .{
-                report.processed_loc_code,                        report.processed_loc_total,
-                Compiler.Report.pad(report.total_time_taken),     report.totalThroughput(),
-                Compiler.Report.pad(report.tokenizer_time_taken), report.tokenizerThroughput(),
-                Compiler.Report.pad(report.parser_time_taken),    report.parserThroughput(),
-                Compiler.Report.pad(report.semantic_time_taken),  report.semanticThroughput(),
+                report.processed_loc_code,                report.processed_loc_total,
+                Padded.init(report.total_time_taken),     report.totalThroughput(),
+                Padded.init(report.tokenizer_time_taken), report.tokenizerThroughput(),
+                Padded.init(report.parser_time_taken),    report.parserThroughput(),
+                Padded.init(report.semantic_time_taken),  report.semanticThroughput(),
             });
+            Padded.clear();
 
             return Code.Success.value();
         },

@@ -1,17 +1,11 @@
-fn sqrt(x: u64) u64 { 
-    // TODO:
-    return x; 
+fn lerp(a: f64, b: f64, t: f64) f64 {
+    return a + (b - a) * t;
 }
-
 pub fn main() void {
- const a = 1;
- const b = 2;
- const c = 4;
- const delta = sqrt(b * b - 4 * a * c);
- const x1 = (- b + delta) / (2 * a);
- const x2 = (- b - delta) / (2 * a);
- _ = x1;
- _ = x2;
+    const start = 10.0;
+    const end = 50.0;
+    const mid = lerp(start, end, 0.5);
+    var total := mid * 2.0;
+    total -= start;
+    _ = total;
 }
-
-// a

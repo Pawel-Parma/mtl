@@ -4,7 +4,7 @@ const Unit = @import("unit.zig");
 const Token = @import("token.zig");
 const Node = @import("node.zig");
 
-const Diagnostic = @import("diagnostic.zig");
+const Diagnostics = @import("diagnostics.zig");
 
 const Parser = @This();
 allocator: std.mem.Allocator,
@@ -12,13 +12,13 @@ unit: *const Unit,
 
 ast: Node.Nodes,
 current: usize,
-diagnostics: *Diagnostic.Diagnostics,
+diagnostics: *Diagnostics,
 
 pub const Error = error{
     ParsingFailed,
 } || std.mem.Allocator.Error;
 
-pub fn init(allocator: std.mem.Allocator, unit: *const Unit, diagnostics: *Diagnostic.Diagnostics) Parser {
+pub fn init(allocator: std.mem.Allocator, unit: *const Unit, diagnostics: *Diagnostics) Parser {
     return .{
         .allocator = allocator,
         .unit = unit,
@@ -36,7 +36,7 @@ pub fn parse(self: *Parser) Error!void {
         };
     }
 
-    if (self.diagnostics.items.len != 0) {
+    if (self.diagnostics.list.items.len != 0) {
         return Error.ParsingFailed;
     }
 }
@@ -47,7 +47,7 @@ fn parseTopLevelStatement(self: *Parser) Error!void {
         .Var, .Const => try self.parseDeclaration(),
         .Fn => try self.parseFunction(),
         .Pub => try self.parsePub(),
-        .DocComment, .TopLevelDocComment => self.parseTopLevelComment(),
+        .Comment, .DocComment, .TopLevelDocComment => self.parseTopLevelComment(),
         else => self.reportError("Unexpected top level token <Cyan:{any}>\n", .{token.kind}),
     };
 }
@@ -60,13 +60,13 @@ fn parseStatement(self: *Parser) Error!void {
         .Return => try self.parseReturn(),
         .Underscore => try self.parseUnderscore(),
         .Identifier, .At => try self.parseExpressionStatement(),
-        .DocComment => self.parseComment(),
+        .Comment, .DocComment => self.parseComment(),
         else => self.reportError("Unexpected token <Cyan:{any}>\n", .{token.kind}),
     };
 }
 
 inline fn isComment(kind: Token.Kind) bool {
-    return kind == .DocComment;
+    return kind == .Comment or kind == .DocComment;
 }
 
 inline fn index(self: *Parser) usize {
@@ -193,7 +193,9 @@ fn nodesToHeapSlice(self: *Parser, nodes: anytype) ![]Node {
 }
 
 fn reportError(self: *Parser, comptime fmt: []const u8, args: anytype) Error {
-    try self.diagnostics.append(self.allocator, try .init(self.allocator, fmt, args, self.peek(), false));
+    try self.diagnostics.append(fmt, args, .{
+        .parser = .{ .token = self.peek(), .offset = false },
+    });
     return Error.ParsingFailed;
 }
 
@@ -207,7 +209,9 @@ fn reportMissingSemicolon(self: *Parser, comptime fmt: []const u8, args: anytype
     }
     const token = self.unit.tokens.items[idx];
 
-    try self.diagnostics.append(self.allocator, try .init(self.allocator, fmt, args, token, true));
+    try self.diagnostics.append(fmt, args, .{
+        .parser = .{ .token = token, .offset = true },
+    });
     return Error.ParsingFailed;
 }
 

@@ -1,22 +1,22 @@
 const std = @import("std");
 
-const Printer = @import("printer.zig");
 const Unit = @import("unit.zig");
 const Token = @import("token.zig");
 const Node = @import("node.zig");
 const Declaration = @import("declaration.zig");
+const Diagnostics = @import("diagnostics.zig");
 const Builtin = @import("builtin.zig");
 // TODO: refactor for more safety, use self.expect
 
 const Semantic = @This();
 allocator: std.mem.Allocator,
-printer: Printer,
 unit: *const Unit,
 lazy_analysis: bool,
 lazy_visited: std.StringArrayHashMapUnmanaged(void),
+diagnostics: *Diagnostics,
 
 selected: u32,
-global_scope: Declaration.Scope,
+global_scope: *Declaration.Scope,
 all_scopes: Declaration.Scopes,
 scopes: Declaration.Scopes,
 
@@ -24,13 +24,13 @@ pub const Error = error{
     SemanticAnalysisFailed,
 } || std.mem.Allocator.Error;
 
-pub fn init(allocator: std.mem.Allocator, printer: Printer, unit: *const Unit) !Semantic {
+pub fn init(allocator: std.mem.Allocator, unit: *const Unit, diagnostics: *Diagnostics) !Semantic {
     return .{
         .allocator = allocator,
-        .printer = printer,
         .unit = unit,
         .lazy_analysis = false,
         .lazy_visited = .empty,
+        .diagnostics = diagnostics,
         .selected = 0,
         .global_scope = try makeScope(allocator),
         .all_scopes = .empty,
@@ -38,18 +38,26 @@ pub fn init(allocator: std.mem.Allocator, printer: Printer, unit: *const Unit) !
     };
 }
 
+pub fn deinit(self: *Semantic) void {
+    self.lazy_visited.deinit(self.allocator);
+    for (self.scopes.items) |scope| {
+        scope.deinit();
+    }
+    self.scopes.deinit(self.allocator);
+}
+
 pub fn analyze(self: *Semantic) !void {
     try self.populateGlobalScope();
     try self.startAnalysisFromMain();
 }
 
-fn makeScope(allocator: std.mem.Allocator) !Declaration.Scope {
-    const scope = try allocator.create(std.StringHashMap(Declaration));
+fn makeScope(allocator: std.mem.Allocator) !*Declaration.Scope {
+    const scope = try allocator.create(Declaration.Scope);
     scope.* = .init(allocator);
     return scope;
 }
 
-fn appendScope(self: *Semantic, scope: Declaration.Scope) !void {
+fn appendScope(self: *Semantic, scope: *Declaration.Scope) !void {
     try self.scopes.append(self.allocator, scope);
     try self.all_scopes.append(self.allocator, scope);
 }
@@ -112,7 +120,7 @@ inline fn isInScope(self: *Semantic, identifier: []const u8) bool {
     return self.getPtrIfInScope(identifier) != null;
 }
 
-fn getCurrentScope(self: *Semantic) *std.StringHashMap(Declaration) {
+fn getCurrentScope(self: *Semantic) *Declaration.Scope {
     if (self.scopes.items.len > 0) {
         return self.scopes.items[self.scopes.items.len - 1];
     }
@@ -120,8 +128,7 @@ fn getCurrentScope(self: *Semantic) *std.StringHashMap(Declaration) {
 }
 
 fn reportError(self: *Semantic, comptime fmt: []const u8, args: anytype) Error {
-    self.printer.print(fmt, args);
-    self.printer.flush();
+    try self.diagnostics.append(fmt, args, .{ .semantic = {} });
     return Error.SemanticAnalysisFailed;
 }
 

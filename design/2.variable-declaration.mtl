@@ -43,3 +43,5 @@ pub const tau = 6.28;
 const a = b;
 const b = 1;
 
+// TODO:
+// destructing syntax

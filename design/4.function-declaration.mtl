@@ -104,3 +104,4 @@ fn fib_part_1(n: u64) u64 {
 // Consider kwargs 
 // Consider `noinline` modifier
 // Add `comptime` modifier
+// Could return type void be omitted?

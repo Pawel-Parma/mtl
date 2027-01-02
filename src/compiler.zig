@@ -1,9 +1,7 @@
 const std = @import("std");
 
-const Args = @import("args.zig");
 const Unit = @import("unit.zig");
-const Printer = @import("printer.zig");
-const Diagnostic = @import("diagnostic.zig");
+const Diagnostics = @import("diagnostics.zig");
 
 const Tokenizer = @import("tokenizer.zig");
 const Parser = @import("parser.zig");
@@ -16,24 +14,6 @@ pub const Report = struct {
     tokenizer_time_taken: std.Io.Duration,
     parser_time_taken: std.Io.Duration,
     semantic_time_taken: std.Io.Duration,
-
-    pub const PaddedDuration = struct {
-        duration: std.Io.Duration,
-        width: usize = 10,
-
-        pub fn format(self: PaddedDuration, w: *std.Io.Writer) std.Io.Writer.Error!void {
-            var buf: [32]u8 = undefined;
-            const text = std.fmt.bufPrint(&buf, "{f}", .{self.duration}) catch unreachable;
-            try w.writeAll(text);
-            if (text.len < self.width) {
-                try w.splatByteAll(' ', self.width - text.len);
-            }
-        }
-    };
-
-    pub fn pad(duration: std.Io.Duration) PaddedDuration {
-        return .{ .duration = duration };
-    }
 
     pub const Throughput = struct {
         lines: usize,
@@ -92,42 +72,33 @@ const Compiler = @This();
 
 io: std.Io,
 allocator: std.mem.Allocator,
-printer: Printer,
-args: *const Args,
-unit: *Unit,
-diagnostics: *Diagnostic.Diagnostics,
 
-pub fn init(io: std.Io, allocator: std.mem.Allocator, printer: Printer, args: *const Args, unit: *Unit, diagnostics: *Diagnostic.Diagnostics) Compiler {
+pub fn init(io: std.Io, allocator: std.mem.Allocator) Compiler {
     return .{
         .io = io,
         .allocator = allocator,
-        .printer = printer,
-        .args = args,
-        .unit = unit,
-        .diagnostics = diagnostics,
     };
 }
 
 const clock: std.Io.Clock = .awake;
 
-pub fn compile(self: *Compiler) !Report {
+pub fn compile(self: *Compiler, unit: *Unit, diagnostics: *Diagnostics) !Report {
     const start_time = std.Io.Clock.now(clock, self.io);
 
-    var tokenizer = Tokenizer.init(self.unit.buffer);
-    self.unit.tokens = try tokenizer.tokenize(self.allocator, true);
+    var tokenizer = Tokenizer.init(unit.buffer);
+    unit.tokens = try tokenizer.tokenize(self.allocator);
     const end_tokenizer_time = std.Io.Clock.now(clock, self.io);
 
-    var parser = Parser.init(self.allocator, self.unit, self.diagnostics);
+    var parser = Parser.init(self.allocator, unit, diagnostics);
     try parser.parse();
-    self.unit.ast = try parser.ast.clone(self.allocator); // TODO; remove clone
+    unit.ast = parser.ast;
     const end_parser_time = std.Io.Clock.now(clock, self.io);
 
-    var semantic = try Semantic.init(self.allocator, self.printer, self.unit);
+    var semantic = try Semantic.init(self.allocator, unit, diagnostics);
+    defer semantic.deinit();
     try semantic.analyze();
-    // TODO; this printing could be done outside
-    if (self.args.options.debug) {
-        self.printer.printScopes(self.unit.*, &semantic);
-    }
+    unit.global_scope = semantic.global_scope;
+    unit.all_scopes = semantic.all_scopes;
     const end_semantic_time = std.Io.Clock.now(clock, self.io);
 
     const end_time = std.Io.Clock.now(.awake, self.io);
@@ -143,39 +114,43 @@ pub fn compile(self: *Compiler) !Report {
 
 test "Compiles Valid Source Code" {
     const io = std.testing.io;
-    // TODO: change when memory leaks in parser addressed
-    // const allocator = std.testing.allocator;
-    const allocator = std.heap.page_allocator;
+    const allocator = std.testing.allocator;
 
     const src =
-        \\ fn sqrt(x: u64) u64 {
-        \\  // TODO: 
-        \\  return x;
+        \\ fn lerp(a: f64, b: f64, t: f64) f64 {
+        \\     return a + (b - a) * t;
         \\ }
         \\ pub fn main() void {
-        \\  const a = 1;
-        \\  const b = 2;
-        \\  const c = 4;
-        \\  const delta = sqrt(b * b - 4 * a * c);
-        \\  const x1 = (- b + delta) / (2 * a);
-        \\  const x2 = (- b - delta) / (2 * a);
-        \\  _ = x1;
-        \\  _ = x2;
+        \\     const start = 10.0;
+        \\     const end = 50.0;
+        \\     const mid = lerp(start, end, 0.5);
+        \\     var total := mid * 2.0;
+        \\     total -= start;
+        \\     _ = total;
         \\ }
     ;
-    var file = try Unit.initFromBuffer(allocator, "does not exist", src);
-    defer file.deinit();
+    var unit = try Unit.initFromBuffer(allocator, "does not exist", src);
+    defer unit.deinit();
 
-    var args = try Args.initFromSlice(allocator, &.{""});
-    defer args.deinit();
-    var buffer: [128]u8 = undefined;
-    var discarding_writer = std.Io.Writer.Discarding.init(&buffer);
-    const printer = Printer.init(io, &discarding_writer.writer);
+    var diagnostics: Diagnostics = try .init(io, allocator);
+    defer diagnostics.deinit();
 
-    // TODO:
-    var diagnostics: Diagnostic.Diagnostics = .empty;
+    var compiler = Compiler.init(io, allocator);
+    const result = try compiler.compile(&unit, &diagnostics);
+    try std.testing.expect(diagnostics.list.items.len == 0);
 
-    var compiler = Compiler.init(io, allocator, printer, &args, &file, &diagnostics);
-    // TODO:
-    _ = try compiler.compile();
+    try std.testing.expect(result.processed_loc_total >= result.processed_loc_code);
+    const total_time_taken = result.total_time_taken.nanoseconds;
+    const tokenizer_time_taken = result.tokenizer_time_taken.nanoseconds;
+    const parser_time_taken = result.parser_time_taken.nanoseconds;
+    const semantic_time_taken = result.semantic_time_taken.nanoseconds;
+
+    try std.testing.expect(total_time_taken > 0);
+    try std.testing.expect(tokenizer_time_taken > 0);
+    try std.testing.expect(parser_time_taken > 0);
+    try std.testing.expect(semantic_time_taken > 0);
+
+    try std.testing.expect(total_time_taken > tokenizer_time_taken);
+    try std.testing.expect(total_time_taken > parser_time_taken);
+    try std.testing.expect(total_time_taken > semantic_time_taken);
 }

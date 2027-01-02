@@ -3,70 +3,15 @@ const std = @import("std");
 const Unit = @import("unit.zig");
 const Options = @import("args.zig").Options;
 const Token = @import("token.zig");
+const Ansi = @import("ansi.zig");
 const Node = @import("node.zig");
 const Declaration = @import("declaration.zig");
 const Semantic = @import("semantic.zig");
-const Diagnostic = @import("diagnostic.zig");
+const Diagnostics = @import("diagnostics.zig");
 
 const Printer = @This();
 io: std.Io,
 writer: *std.Io.Writer,
-
-pub const Ansi = struct {
-    pub const Code = enum {
-        Reset,
-        Dim,
-        Bold,
-
-        Black,
-        Red,
-        Green,
-        Yellow,
-        Blue,
-        Magenta,
-        Cyan,
-        White,
-
-        BrightBlack,
-        BrightRed,
-        BrightGreen,
-        BrightYellow,
-        BrightBlue,
-        BrightMagenta,
-        BrightCyan,
-        BrightWhite,
-
-        pub fn fromString(name: []const u8) ?Ansi.Code {
-            return std.meta.stringToEnum(Ansi.Code, name);
-        }
-
-        pub fn code(self: Code) []const u8 {
-            return switch (self) {
-                .Reset => "\x1b[0m",
-                .Dim => "\x1b[2m",
-                .Bold => "\x1b[1m",
-
-                .Black => "\x1b[30m",
-                .Red => "\x1b[31m",
-                .Green => "\x1b[32m",
-                .Yellow => "\x1b[33m",
-                .Blue => "\x1b[34m",
-                .Magenta => "\x1b[35m",
-                .Cyan => "\x1b[36m",
-                .White => "\x1b[37m",
-
-                .BrightBlack => "\x1b[90m",
-                .BrightRed => "\x1b[91m",
-                .BrightGreen => "\x1b[92m",
-                .BrightYellow => "\x1b[93m",
-                .BrightBlue => "\x1b[94m",
-                .BrightMagenta => "\x1b[95m",
-                .BrightCyan => "\x1b[96m",
-                .BrightWhite => "\x1b[97m",
-            };
-        }
-    };
-};
 
 pub fn init(io: std.Io, writer: *std.Io.Writer) Printer {
     return .{
@@ -112,9 +57,9 @@ pub fn applyCode(self: *const Printer, code: Ansi.Code) void {
 pub fn printColor(self: *const Printer, comptime fmt: []const u8, args: anytype) void {
     const istty = std.Io.File.stdout().isTty(self.io) catch unreachable;
     if (istty) {
-        self.print(resolveColorFmt(fmt, false), args);
+        self.print(Ansi.resolveColorFmt(fmt, false), args);
     } else {
-        self.print(resolveColorFmt(fmt, true), args);
+        self.print(Ansi.resolveColorFmt(fmt, true), args);
     }
 }
 
@@ -133,8 +78,15 @@ pub fn printError(self: *const Printer, comptime fmt: []const u8, args: anytype)
 }
 
 pub fn pad(self: *const Printer, count: usize) void {
-    for (0..count) |_| {
-        self.printString(" ");
+    self.writer.splatByteAll(' ', count) catch @panic("Print failed, you have much bigger problems rn\n");
+}
+
+pub fn printDiagnostics(self: *const Printer, unit: *Unit, diagnostics: Diagnostics) void {
+    for (diagnostics.list.items) |diag| {
+        switch (diag.payload) {
+            .parser => |p| self.printSourceLine2(diag.message, unit, p.token, p.offset),
+            .semantic => self.printString(diag.message),
+        }
     }
 }
 
@@ -257,129 +209,11 @@ pub fn printSourceLine(
     const istty = std.Io.File.stdout().isTty(self.io) catch unreachable;
     var buf: [2048]u8 = undefined;
     const message = if (istty)
-        std.fmt.bufPrint(&buf, resolveColorFmt(fmt, false), args) catch unreachable
+        std.fmt.bufPrint(&buf, Ansi.resolveColorFmt(fmt, false), args) catch unreachable
     else
-        std.fmt.bufPrint(&buf, resolveColorFmt(fmt, true), args) catch unreachable;
+        std.fmt.bufPrint(&buf, Ansi.resolveColorFmt(fmt, true), args) catch unreachable;
 
     self.printSourceLine2(message, unit, token_, offset_token);
-}
-
-pub fn printDiagnostics(self: *const Printer, unit: *Unit, diagnostics: Diagnostic.Diagnostics) void {
-    for (diagnostics.items) |diag| {
-        self.printSourceLine2(diag.message, unit, diag.token, diag.offset);
-    }
-}
-
-pub fn resolveColorFmt(comptime fmt: []const u8, comptime strip: bool) []const u8 {
-    @setEvalBranchQuota(10000);
-    const espace_prefix = '\\';
-    const open_char = '<';
-    const close_char = '>';
-    const sep_char = ':';
-
-    comptime var out: []const u8 = "";
-    comptime var i: usize = 0;
-    while (i < fmt.len) : (i += 1) {
-        if (fmt[i] == espace_prefix and i + 1 < fmt.len and (fmt[i + 1] == open_char or fmt[i + 1] == close_char)) {
-            out = out ++ fmt[i + 1 .. i + 2];
-            i += 1;
-            continue;
-        }
-
-        if (fmt[i] != open_char) {
-            out = out ++ fmt[i .. i + 1];
-            continue;
-        }
-
-        const end_idx = a: {
-            comptime var idx = i + 1;
-            while (idx < fmt.len) : (idx += 1) {
-                if (fmt[idx] == espace_prefix and idx + 1 < fmt.len and (fmt[idx + 1] == close_char or fmt[idx + 1] == open_char)) {
-                    idx += 1;
-                    continue;
-                }
-                if (fmt[idx] == close_char) break :a idx;
-            }
-            out = out ++ fmt[i .. i + 1];
-            continue;
-        };
-
-        const inner = fmt[i + 1 .. end_idx];
-        if (std.mem.indexOfScalar(u8, inner, sep_char)) |colon_idx| {
-            const color_names = inner[0..colon_idx];
-            const rest = inner[colon_idx + 1 ..];
-
-            comptime var codes: []const u8 = "";
-            comptime var all_valid = true;
-            comptime var it = std.mem.splitScalar(u8, color_names, '&');
-            while (it.next()) |color_name| {
-                if (Ansi.Code.fromString(color_name)) |color| {
-                    codes = codes ++ color.code();
-                } else {
-                    all_valid = false;
-                    break;
-                }
-            }
-
-            if (all_valid and codes.len > 0) {
-                const inner_resolved = resolveColorFmt(rest, strip);
-                if (strip) {
-                    out = out ++ inner_resolved;
-                } else {
-                    out = out ++ codes ++ inner_resolved ++ Ansi.Code.Reset.code();
-                }
-                i = end_idx;
-                continue;
-            }
-        } else {
-            comptime var codes: []const u8 = "";
-            comptime var all_valid = true;
-            comptime var it = std.mem.splitScalar(u8, inner, '&');
-            while (it.next()) |code_name| {
-                if (Ansi.Code.fromString(code_name)) |code| {
-                    codes = codes ++ code.code();
-                } else {
-                    all_valid = false;
-                    break;
-                }
-            }
-
-            if (all_valid and codes.len > 0) {
-                if (!strip) {
-                    out = out ++ codes;
-                }
-                i = end_idx;
-                continue;
-            }
-        }
-        // const inner = fmt[i + 1 .. end_idx];
-        // if (std.mem.indexOfScalar(u8, inner, sep_char)) |colon_idx| {
-        //     const color_name = inner[0..colon_idx];
-        //     const rest = inner[colon_idx + 1 ..];
-        //     const color_opt = Ansi.Code.fromString(color_name);
-        //     if (color_opt) |color| {
-        //         const inner_resolved = resolveColorFmt(rest, strip);
-        //         if (strip) {
-        //             out = out ++ inner_resolved;
-        //         } else {
-        //             out = out ++ color.code() ++ inner_resolved ++ Ansi.Code.Reset.code();
-        //         }
-        //         i = end_idx;
-        //         continue;
-        //     }
-        // } else {
-        //     const code_opt = Ansi.Code.fromString(inner);
-        //     if (code_opt) |code| {
-        //         if (!strip) {
-        //             out = out ++ code.code();
-        //         }
-        //         i = end_idx;
-        //         continue;
-        //     }
-        // }
-        // out = out ++ fmt[i .. i + 1];
-    }
-    return out;
 }
 
 pub fn printTokens(self: *const Printer, buffer: []const u8, tokens: Token.Tokens) void {
@@ -439,19 +273,19 @@ pub fn printAst(self: *const Printer, allocator: std.mem.Allocator, unit: *const
     self.flush();
 }
 
-pub fn printScopes(self: *const Printer, unit: Unit, semantic: *Semantic) void {
-    self.printColor("\n=== SCOPES (<Yellow:{d}>) ===\n", .{semantic.all_scopes.items.len + 1});
+pub fn printScopes(self: *const Printer, unit: *Unit) void {
+    self.printColor("\n=== SCOPES (<Yellow:{d}>) ===\n", .{unit.all_scopes.items.len + 1});
     self.printColor(" Scope <Yellow:global> {s}:\n", .{unit.path});
-    self.printScope(unit.allocator, semantic.global_scope);
-    for (semantic.all_scopes.items, 0..) |scope, i| {
+    self.printScope(unit.allocator, unit.global_scope.?.*);
+    for (unit.all_scopes.items, 0..) |scope, i| {
         self.printColor(" Scope <Yellow:{d}>:\n", .{i});
-        self.printScope(unit.allocator, scope);
+        self.printScope(unit.allocator, scope.*);
     }
     self.printString("=== SCOPES END ===\n\n");
     self.flush();
 }
 
-fn printScope(self: *const Printer, allocator: std.mem.Allocator, scope: *std.StringHashMap(Declaration)) void {
+fn printScope(self: *const Printer, allocator: std.mem.Allocator, scope: Declaration.Scope) void {
     var max_kind_len: usize = 0;
     var max_name_len: usize = 0;
     var max_symbol_len: usize = 0;

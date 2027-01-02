@@ -67,8 +67,11 @@ fn add(a: u8, b: u8) u8 {
 ```
 
 ## TODO:
- - Add tests to tokenizer, printer, parser
+ - Refactor printer, node, parser
+ - Add tests to printer, parser
+ - Refactor declaration, builtin, semantic 
+ - Add tests to semantic
  - Remove most of mtl/ because they are tests and not examples
- - Refactor semantic 
  - change i32 to s32
+ - more design
      

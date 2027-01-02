@@ -4,8 +4,8 @@ const Unit = @import("unit.zig");
 const Token = @import("token.zig");
 const Node = @import("node.zig");
 
-pub const Scope = *std.StringHashMap(Declaration);
-pub const Scopes = std.ArrayList(Scope);
+pub const Scope = std.StringHashMap(Declaration);
+pub const Scopes = std.ArrayList(*Scope);
 
 const Declaration = @This();
 node_index: ?u32,

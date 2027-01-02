@@ -20,7 +20,7 @@ pub fn init(buffer: []const u8) Tokenizer {
     };
 }
 
-pub fn tokenize(self: *Tokenizer, allocator: std.mem.Allocator, comptime no_comment: bool) Error!Token.Tokens {
+pub fn tokenize(self: *Tokenizer, allocator: std.mem.Allocator) Error!Token.Tokens {
     var tokens: Token.Tokens = .empty;
     try tokens.ensureTotalCapacity(allocator, self.buffer.len / 5);
 
@@ -29,9 +29,6 @@ pub fn tokenize(self: *Tokenizer, allocator: std.mem.Allocator, comptime no_comm
         const token = self.nextToken();
         switch (token.kind) {
             .Whitespace => continue,
-            .Comment => {
-                if (no_comment) continue;
-            },
             .Newline => {
                 if (has_line_of_code) {
                     self.processed_loc_code += 1;
@@ -39,7 +36,7 @@ pub fn tokenize(self: *Tokenizer, allocator: std.mem.Allocator, comptime no_comm
                 }
                 continue;
             },
-            .DocComment, .TopLevelDocComment => {},
+            .Comment, .DocComment, .TopLevelDocComment => {},
             else => {
                 has_line_of_code = true;
             },
@@ -677,7 +674,7 @@ fn testTokenize(buffer: []const u8, expected: ?[]const Token.Kind) !void {
     const allocator = std.testing.allocator;
 
     var tokenizer = Tokenizer.init(buffer);
-    var tokens = tokenizer.tokenize(allocator, false) catch |err| {
+    var tokens = tokenizer.tokenize(allocator) catch |err| {
         std.debug.print("ERROR: Out of memory", .{});
         return err;
     };
